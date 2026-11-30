@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useSuppliers } from "@/lib/suppliers-provider"
 import { useContracts } from "@/lib/contracts-provider"
@@ -35,9 +35,12 @@ import {
   ShoppingCart,
   Truck,
   AlertCircle,
+  AlertTriangle,
   Search,
+  X,
 } from "lucide-react"
-import { formatCurrency } from "@/lib/utils"
+import { formatCurrency, formatCpfCnpj } from "@/lib/utils"
+import { removeAccents } from "@/lib/cost-base-utils"
 
 // Tipos
 type Step = "contract" | "supplier" | "products" | "review"
@@ -94,8 +97,10 @@ export default function NovoPedidoPage() {
   const [availableSuppliers, setAvailableSuppliers] = useState<SupplierMatch[]>([])
   const [contractHasSupplier, setContractHasSupplier] = useState(false)
   
-  // Estados para edição e pesquisa de produtos
+  // Estados para edição e pesquisa
   const [editOrderId, setEditOrderId] = useState<string | null>(null)
+  const [contractSearchQuery, setContractSearchQuery] = useState("")
+  const [supplierSearchQuery, setSupplierSearchQuery] = useState("")
   const [productSearchQuery, setProductSearchQuery] = useState("")
 
   // Dados derivados
@@ -106,6 +111,56 @@ export default function NovoPedidoPage() {
   const availableContracts = contracts.filter(
     (contract) => contract.status === "ativo" && new Date(contract.expirationDate) > new Date(),
   )
+
+  // Filtro de contratos por pesquisa (nome da empresa/fornecedor, número, secretaria, descrição e CNPJ)
+  const filteredAvailableContracts = useMemo(() => {
+    if (!contractSearchQuery.trim()) return availableContracts
+
+    const query = removeAccents(contractSearchQuery.toLowerCase().trim())
+    const digits = contractSearchQuery.replace(/\D/g, "")
+
+    return availableContracts.filter((contract) => {
+      const supplier =
+        suppliers.find((s) => s.id === contract.supplierId) ||
+        suppliers.find((s) => s.name?.toLowerCase().trim() === contract.company?.toLowerCase().trim())
+
+      const num = removeAccents(contract.number?.toLowerCase() || "")
+      const comp = removeAccents(contract.company?.toLowerCase() || "")
+      const suppName = removeAccents(supplier?.name?.toLowerCase() || "")
+      const desc = removeAccents(contract.description?.toLowerCase() || "")
+      const costBase = removeAccents(contract.costBase?.toLowerCase() || "")
+      const cnpj = (contract.cnpj || supplier?.cnpj || "").replace(/\D/g, "")
+
+      return (
+        num.includes(query) ||
+        comp.includes(query) ||
+        suppName.includes(query) ||
+        desc.includes(query) ||
+        costBase.includes(query) ||
+        (digits.length >= 3 && cnpj.includes(digits))
+      )
+    })
+  }, [availableContracts, contractSearchQuery, suppliers])
+
+  // Filtro de fornecedores sugeridos na Etapa 2
+  const filteredAvailableSuppliers = useMemo(() => {
+    if (!supplierSearchQuery.trim()) return availableSuppliers
+
+    const query = removeAccents(supplierSearchQuery.toLowerCase().trim())
+    const digits = supplierSearchQuery.replace(/\D/g, "")
+
+    return availableSuppliers.filter((match) => {
+      const sName = removeAccents(match.supplier?.name?.toLowerCase() || "")
+      const sCat = removeAccents(match.supplier?.category?.toLowerCase() || "")
+      const sCnpj = (match.supplier?.cnpj || "").replace(/\D/g, "")
+
+      return (
+        sName.includes(query) ||
+        sCat.includes(query) ||
+        (digits.length >= 3 && sCnpj.includes(digits))
+      )
+    })
+  }, [availableSuppliers, supplierSearchQuery])
 
   // Efeito para logar estado dos contratos
   useEffect(() => {
@@ -265,8 +320,12 @@ export default function NovoPedidoPage() {
     if (selectedContractId) {
       const contract = contracts.find((c) => c.id === selectedContractId)
 
-      if (contract?.supplierId) {
-        setSelectedSupplierId(contract.supplierId)
+      const matchedSupplier =
+        (contract?.supplierId ? suppliers.find((s) => s.id === contract.supplierId) : undefined) ||
+        (contract?.company ? suppliers.find((s) => s.name?.toLowerCase().trim() === contract.company?.toLowerCase().trim()) : undefined)
+
+      if (matchedSupplier) {
+        setSelectedSupplierId(matchedSupplier.id)
         setContractHasSupplier(true)
         setAvailableSuppliers([])
       } else {
@@ -278,7 +337,7 @@ export default function NovoPedidoPage() {
 
       setSelectedProducts([])
     }
-  }, [selectedContractId, contracts])
+  }, [selectedContractId, contracts, suppliers])
 
   // Handlers
   const handleBack = () => {
@@ -734,8 +793,17 @@ export default function NovoPedidoPage() {
           {currentStep === "contract" && (
             <Card>
               <CardHeader>
-                <CardTitle>Selecione o Contrato</CardTitle>
-                <CardDescription>Escolha o contrato para este pedido</CardDescription>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <CardTitle>Selecione o Contrato</CardTitle>
+                    <CardDescription>Escolha o contrato para este pedido</CardDescription>
+                  </div>
+                  {availableContracts.length > 0 && (
+                    <Badge variant="outline" className="w-fit text-xs">
+                      {filteredAvailableContracts.length} de {availableContracts.length} contrato{availableContracts.length !== 1 ? "s" : ""}
+                    </Badge>
+                  )}
+                </div>
               </CardHeader>
               <CardContent>
                 {isContractsLoading ? (
@@ -776,96 +844,161 @@ export default function NovoPedidoPage() {
                   </>
                 ) : (
                   <div className="space-y-4">
-                    {availableContracts.map((contract) => {
-                      const usedPercentage = (contract.usedValue / contract.value) * 100
-                      const supplier = suppliers.find((s) => s.id === contract.supplierId)
-
-                      return (
-                        <div
-                          key={contract.id}
-                          className={`cursor-pointer rounded-lg border p-4 transition-all hover:border-primary hover:shadow-md ${
-                            selectedContractId === contract.id ? "border-primary bg-primary/5" : ""
-                          }`}
-                          onClick={() => setSelectedContractId(contract.id)}
+                    {/* Barra de Pesquisa de Contratos / Fornecedor / Secretaria */}
+                    <div className="relative">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        type="search"
+                        placeholder="Pesquisar por fornecedor, número do contrato, secretaria ou objeto..."
+                        className="pl-9 pr-9 h-10"
+                        value={contractSearchQuery}
+                        onChange={(e) => setContractSearchQuery(e.target.value)}
+                        autoFocus
+                      />
+                      {contractSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setContractSearchQuery("")}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          aria-label="Limpar pesquisa"
                         >
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-2">
-                                <h3 className="font-medium">{contract.number}</h3>
-                                <Badge variant="outline">Ativo</Badge>
-                                {!contract.supplierId && (
-                                  <Badge variant="secondary" className="bg-yellow-100 text-yellow-800">
-                                    Sem Fornecedor
-                                  </Badge>
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {filteredAvailableContracts.length === 0 ? (
+                      <div className="flex h-40 flex-col items-center justify-center text-center border border-dashed rounded-lg p-6">
+                        <Search className="h-8 w-8 text-muted-foreground mb-2" />
+                        <h4 className="font-medium text-sm">Nenhum contrato encontrado</h4>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Nenhum resultado corresponde a &ldquo;{contractSearchQuery}&rdquo;.
+                        </p>
+                        <Button
+                          variant="link"
+                          size="sm"
+                          onClick={() => setContractSearchQuery("")}
+                          className="mt-2 text-xs"
+                        >
+                          Limpar busca
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {filteredAvailableContracts.map((contract) => {
+                          const usedPercentage = contract.value > 0 ? (contract.usedValue / contract.value) * 100 : 0
+                          const supplier =
+                            suppliers.find((s) => s.id === contract.supplierId) ||
+                            suppliers.find((s) => s.name?.toLowerCase().trim() === contract.company?.toLowerCase().trim())
+                          const supplierDisplayName = supplier?.name || contract.company
+                          const supplierCnpjDisplay = formatCpfCnpj(supplier?.cnpj || contract.cnpj)
+
+                          return (
+                            <div
+                              key={contract.id}
+                              className={`cursor-pointer rounded-lg border p-4 transition-all hover:border-primary hover:shadow-md ${
+                                selectedContractId === contract.id ? "border-primary bg-primary/5 shadow-sm ring-1 ring-primary/20" : ""
+                              }`}
+                              onClick={() => setSelectedContractId(contract.id)}
+                            >
+                              <div className="flex items-start justify-between">
+                                <div className="flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h3 className="font-semibold text-base text-foreground">{contract.number}</h3>
+                                    <Badge variant="outline">Ativo</Badge>
+                                    {contract.costBase && (
+                                      <Badge variant="secondary" className="text-xs">
+                                        {contract.costBase}
+                                      </Badge>
+                                    )}
+                                    {!supplierDisplayName && (
+                                      <Badge variant="secondary" className="bg-yellow-100 text-yellow-800">
+                                        Sem Fornecedor
+                                      </Badge>
+                                    )}
+                                  </div>
+
+                                  {contract.description && (
+                                    <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{contract.description}</p>
+                                  )}
+
+                                  {supplierDisplayName ? (
+                                    <div className="text-sm text-foreground mt-1.5 flex flex-wrap items-baseline gap-x-2">
+                                      <span>
+                                        <strong>Fornecedor:</strong> {supplierDisplayName}
+                                      </span>
+                                      {supplierCnpjDisplay && (
+                                        <span className="text-xs text-muted-foreground">
+                                          (CNPJ: {supplierCnpjDisplay})
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <p className="text-sm text-amber-600 mt-1 flex items-center gap-1">
+                                      <AlertCircle className="h-4 w-4" />
+                                      Você poderá escolher um fornecedor compatível na próxima etapa
+                                    </p>
+                                  )}
+                                </div>
+                                {selectedContractId === contract.id && (
+                                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white shrink-0 ml-2">
+                                    <Check className="h-4 w-4" />
+                                  </div>
                                 )}
                               </div>
-                              <p className="text-sm text-gray-500">{contract.description}</p>
-                              {supplier ? (
-                                <p className="text-sm text-gray-600 mt-1">
-                                  <strong>Fornecedor:</strong> {supplier.name}
-                                </p>
-                              ) : (
-                                <p className="text-sm text-amber-600 mt-1 flex items-center gap-1">
-                                  <AlertCircle className="h-4 w-4" />
-                                  Você poderá escolher um fornecedor compatível na próxima etapa
-                                </p>
-                              )}
-                            </div>
-                            {selectedContractId === contract.id && (
-                              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-white">
-                                <Check className="h-4 w-4" />
-                              </div>
-                            )}
-                          </div>
 
-                          <div className="mt-3 space-y-2">
-                            <div className="flex items-center justify-between text-sm">
-                              <span>Vigência:</span>
-                              <span>
-                                {new Date(contract.startDate).toLocaleDateString("pt-BR")} a{" "}
-                                {new Date(contract.expirationDate).toLocaleDateString("pt-BR")}
-                              </span>
-                            </div>
+                              <div className="mt-3 pt-3 border-t space-y-2">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-sm">
+                                  <div>
+                                    <span className="text-xs text-muted-foreground block">Vigência</span>
+                                    <span className="font-medium text-xs">
+                                      {new Date(contract.startDate).toLocaleDateString("pt-BR")} a{" "}
+                                      {new Date(contract.expirationDate).toLocaleDateString("pt-BR")}
+                                    </span>
+                                  </div>
 
-                            <div className="flex items-center justify-between text-sm">
-                              <span>Valor Total:</span>
-                              <span className="font-medium">{formatCurrency(contract.value)}</span>
-                            </div>
+                                  <div>
+                                    <span className="text-xs text-muted-foreground block">Valor Total</span>
+                                    <span className="font-medium">{formatCurrency(contract.value)}</span>
+                                  </div>
 
-                            <div className="flex items-center justify-between text-sm">
-                              <span>Valor Utilizado:</span>
-                              <span>{formatCurrency(contract.usedValue)}</span>
-                            </div>
+                                  <div>
+                                    <span className="text-xs text-muted-foreground block">Valor Utilizado</span>
+                                    <span className="font-medium">{formatCurrency(contract.usedValue)}</span>
+                                  </div>
 
-                            <div className="flex items-center justify-between text-sm">
-                              <span>Saldo Disponível:</span>
-                              <span className="font-medium text-green-600">
-                                {formatCurrency(contract.value - contract.usedValue)}
-                              </span>
-                            </div>
+                                  <div>
+                                    <span className="text-xs text-muted-foreground block">Saldo Disponível</span>
+                                    <span className="font-medium text-green-600">
+                                      {formatCurrency(contract.value - contract.usedValue)}
+                                    </span>
+                                  </div>
+                                </div>
 
-                            <div className="mt-2">
-                              <div className="mb-1 flex items-center justify-between text-xs">
-                                <span>Utilização</span>
-                                <span>{usedPercentage.toFixed(1)}%</span>
-                              </div>
-                              <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200">
-                                <div
-                                  className={`h-full ${
-                                    usedPercentage > 90
-                                      ? "bg-red-500"
-                                      : usedPercentage > 70
-                                        ? "bg-yellow-500"
-                                        : "bg-green-500"
-                                  }`}
-                                  style={{ width: `${usedPercentage}%` }}
-                                ></div>
+                                <div className="mt-2">
+                                  <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+                                    <span>Utilização</span>
+                                    <span>{usedPercentage.toFixed(1)}%</span>
+                                  </div>
+                                  <div className="h-2 w-full overflow-hidden rounded-full bg-gray-200">
+                                    <div
+                                      className={`h-full ${
+                                        usedPercentage > 90
+                                          ? "bg-red-500"
+                                          : usedPercentage > 70
+                                            ? "bg-yellow-500"
+                                            : "bg-green-500"
+                                      }`}
+                                      style={{ width: `${Math.min(100, usedPercentage)}%` }}
+                                    ></div>
+                                  </div>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </div>
-                      )
-                    })}
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </CardContent>
@@ -1000,8 +1133,44 @@ export default function NovoPedidoPage() {
                           </AlertDescription>
                         </Alert>
 
-                        <div className="space-y-4">
-                          {availableSuppliers.map((match) => (
+                        <div className="relative mb-4">
+                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                          <Input
+                            placeholder="Buscar fornecedor por nome, razão social ou CNPJ..."
+                            value={supplierSearchQuery}
+                            onChange={(e) => setSupplierSearchQuery(e.target.value)}
+                            className="pl-9 pr-9 h-10"
+                          />
+                          {supplierSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setSupplierSearchQuery("")}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        {filteredAvailableSuppliers.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center p-8 text-center border rounded-lg bg-muted/20">
+                            <Building className="h-10 w-10 text-muted-foreground mb-2" />
+                            <p className="font-medium text-foreground">Nenhum fornecedor encontrado</p>
+                            <p className="text-sm text-muted-foreground mt-1">
+                              Nenhum fornecedor compatível corresponde a &quot;{supplierSearchQuery}&quot;.
+                            </p>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="mt-3"
+                              onClick={() => setSupplierSearchQuery("")}
+                            >
+                              Limpar busca
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            {filteredAvailableSuppliers.map((match) => (
                             <div
                               key={match.supplier.id}
                               className={`cursor-pointer rounded-lg border p-4 transition-all hover:border-primary hover:shadow-md ${
@@ -1078,8 +1247,9 @@ export default function NovoPedidoPage() {
                                 )}
                               </div>
                             </div>
-                          ))}
-                        </div>
+                            ))}
+                          </div>
+                        )}
                       </>
                     )}
                   </>
@@ -1163,13 +1333,22 @@ export default function NovoPedidoPage() {
                 ) : (
                   <div className="space-y-4">
                     <div className="relative">
-                      <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
                         placeholder="Buscar produto pelo nome ou descrição..."
-                        className="pl-8"
+                        className="pl-9 pr-9"
                         value={productSearchQuery}
                         onChange={(e) => setProductSearchQuery(e.target.value)}
                       />
+                      {productSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setProductSearchQuery("")}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                     {filteredContractItems.length === 0 ? (
                       <div className="flex h-32 flex-col items-center justify-center text-center border rounded-md">
