@@ -12,6 +12,8 @@ import {
   COLLECTIONS,
 } from "@/lib/firebase"
 
+export type OrderType = "standard" | "vehicle_rental"
+
 export type OrderItem = {
   id: string
   contractItemId: string
@@ -19,6 +21,14 @@ export type OrderItem = {
   quantity: number
   unitPrice: number
   totalPrice: number
+  // Campos específicos de Locação de Veículos (opcionais)
+  isVehicleRental?: boolean
+  competenceMonth?: string
+  vehicleQuantity?: number
+  monthlyKm?: number
+  estimatedKm?: number
+  excessKmPrice?: number
+  monthlyGlobalPrice?: number
 }
 
 export type Order = {
@@ -33,6 +43,7 @@ export type Order = {
   items: OrderItem[]
   totalValue: number
   status: "rascunho" | "pendente" | "em separação" | "realizado" | "entregue" | "concluído" | "cancelado"
+  orderType?: OrderType
   deliveryDate?: string
   priority?: "low" | "medium" | "high"
   notes?: string
@@ -51,6 +62,11 @@ export type Order = {
     verified: boolean
     matchesOrder: boolean
   }
+}
+
+export function isVehicleRentalOrder(order?: Partial<Order> | null): boolean {
+  if (!order) return false
+  return order.orderType === "vehicle_rental" || Boolean(order.items?.some((i) => i.isVehicleRental))
 }
 
 type OrdersContextType = {
@@ -137,8 +153,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
 
       setOrders((prev) => [...prev, newOrder])
       updateContractUsage(order.contractId, order.totalValue)
+      const isRental = isVehicleRentalOrder(order)
       order.items.forEach((item) => {
-        updateContractItemUsage(order.contractId, item.contractItemId, item.quantity)
+        if (!isRental && !item.isVehicleRental && item.contractItemId) {
+          updateContractItemUsage(order.contractId, item.contractItemId, item.quantity)
+        }
       })
       notifyNewOrder(newOrder)
 
@@ -178,8 +197,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       // 1. Reverter o saldo antigo se o pedido estava ativo
       if (wasActive) {
         updateContractUsage(orderToUpdate.contractId, -orderToUpdate.totalValue)
+        const wasRental = isVehicleRentalOrder(orderToUpdate)
         orderToUpdate.items.forEach((item) => {
-          updateContractItemUsage(orderToUpdate.contractId, item.contractItemId, -(item.quantity ?? 0))
+          if (!wasRental && !item.isVehicleRental && item.contractItemId) {
+            updateContractItemUsage(orderToUpdate.contractId, item.contractItemId, -(item.quantity ?? 0))
+          }
         })
       }
 
@@ -187,9 +209,12 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
       if (isNowActive) {
         const finalItems = orderUpdate.items ?? orderToUpdate.items
         const finalTotalValue = orderUpdate.totalValue ?? orderToUpdate.totalValue
+        const isNowRental = isVehicleRentalOrder({ ...orderToUpdate, ...orderUpdate, items: finalItems })
         updateContractUsage(orderToUpdate.contractId, finalTotalValue)
         finalItems.forEach((item) => {
-          updateContractItemUsage(orderToUpdate.contractId, item.contractItemId, item.quantity ?? 0)
+          if (!isNowRental && !item.isVehicleRental && item.contractItemId) {
+            updateContractItemUsage(orderToUpdate.contractId, item.contractItemId, item.quantity ?? 0)
+          }
         })
       }
     }
@@ -218,8 +243,11 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     // Reverter o valor do contrato se o pedido estava ativo (não cancelado)
     if (orderToDelete && orderToDelete.status !== "cancelado") {
       updateContractUsage(orderToDelete.contractId, -orderToDelete.totalValue)
+      const wasRental = isVehicleRentalOrder(orderToDelete)
       orderToDelete.items.forEach((item) => {
-        updateContractItemUsage(orderToDelete.contractId, item.contractItemId, -(item.quantity ?? 0))
+        if (!wasRental && !item.isVehicleRental && item.contractItemId) {
+          updateContractItemUsage(orderToDelete.contractId, item.contractItemId, -(item.quantity ?? 0))
+        }
       })
     }
 

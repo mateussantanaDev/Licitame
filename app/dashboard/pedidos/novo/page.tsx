@@ -7,12 +7,13 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useSuppliers } from "@/lib/suppliers-provider"
 import { useContracts } from "@/lib/contracts-provider"
 import { useProducts } from "@/lib/products-provider"
-import { useOrders } from "@/lib/orders-provider"
+import { useOrders, isVehicleRentalOrder, type OrderItem } from "@/lib/orders-provider"
 import { useReports } from "@/lib/reports-provider"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -24,6 +25,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Building,
+  Car,
   Check,
   ChevronRight,
   ClipboardList,
@@ -31,8 +33,10 @@ import {
   Minus,
   Plus,
   Printer,
+  RotateCcw,
   Save,
   ShoppingCart,
+  Trash2,
   Truck,
   AlertCircle,
   AlertTriangle,
@@ -52,6 +56,39 @@ interface OrderProduct {
   unitPrice: number
   totalPrice: number
 }
+
+interface RentalFormItem {
+  id: string
+  contractItemId: string
+  name: string
+  competenceMonth: string
+  vehicleQuantity: string
+  monthlyKm: string
+  estimatedKm: string
+  unitPrice: string
+  excessKmPrice: string
+  monthlyGlobalPrice: string
+  manualGlobalPrice: boolean
+}
+
+const getDefaultCompetence = () => {
+  const now = new Date()
+  return `${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`
+}
+
+const createEmptyRentalItem = (competence: string = getDefaultCompetence()): RentalFormItem => ({
+  id: `rental_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+  contractItemId: "",
+  name: "",
+  competenceMonth: competence,
+  vehicleQuantity: "1",
+  monthlyKm: "",
+  estimatedKm: "",
+  unitPrice: "",
+  excessKmPrice: "",
+  monthlyGlobalPrice: "",
+  manualGlobalPrice: false,
+})
 
 interface OrderFormData {
   requestedBy: string
@@ -97,15 +134,37 @@ export default function NovoPedidoPage() {
   const [availableSuppliers, setAvailableSuppliers] = useState<SupplierMatch[]>([])
   const [contractHasSupplier, setContractHasSupplier] = useState(false)
   
-  // Estados para edição e pesquisa
+  // Estados para edição, pesquisa e modo locação de veículos
   const [editOrderId, setEditOrderId] = useState<string | null>(null)
   const [contractSearchQuery, setContractSearchQuery] = useState("")
   const [supplierSearchQuery, setSupplierSearchQuery] = useState("")
   const [productSearchQuery, setProductSearchQuery] = useState("")
+  const [isVehicleRental, setIsVehicleRental] = useState(false)
+  const [rentalItems, setRentalItems] = useState<RentalFormItem[]>([])
 
   // Dados derivados
   const selectedContract = contracts.find((c) => c.id === selectedContractId)
-  const selectedSupplier = suppliers.find((s) => s.id === selectedSupplierId)
+  const selectedSupplier = useMemo(() => {
+    const found = suppliers.find((s) => s.id === selectedSupplierId)
+    if (found) return found
+    if (selectedSupplierId === "__contract_company__" && selectedContract?.company) {
+      return {
+        id: "__contract_company__",
+        name: selectedContract.company,
+        cnpj: formatCpfCnpj(selectedContract.cnpj) || "Não informado",
+        category: "Fornecedor do Contrato",
+        contactPhone: "-",
+        email: "-",
+        address: "-",
+        city: "",
+        state: "",
+        zipCode: "",
+        contactName: "-",
+        rating: 5,
+      }
+    }
+    return undefined
+  }, [suppliers, selectedSupplierId, selectedContract])
 
   // Filtro de contratos com diagnóstico
   const availableContracts = contracts.filter(
@@ -204,15 +263,44 @@ export default function NovoPedidoPage() {
         if (contract && contract.supplierId) {
           setSelectedSupplierId(contract.supplierId)
         }
-        
-        setSelectedProducts(
-          orderToEdit.items.map((item) => ({
-            id: item.contractItemId,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            totalPrice: item.totalPrice,
-          }))
-        )
+
+        if (isVehicleRentalOrder(orderToEdit)) {
+          setIsVehicleRental(true)
+          setRentalItems(
+            orderToEdit.items.map((item) => {
+              const vQty = item.vehicleQuantity ?? item.quantity ?? 1
+              const unit = item.unitPrice ?? 0
+              const globalVal = item.monthlyGlobalPrice ?? item.totalPrice ?? 0
+              const isManual = Math.abs(globalVal - vQty * unit) > 0.01
+              return {
+                id: item.id || `rental_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                contractItemId: item.contractItemId || "",
+                name: item.name || "",
+                competenceMonth: item.competenceMonth || getDefaultCompetence(),
+                vehicleQuantity: String(vQty),
+                monthlyKm: item.monthlyKm !== undefined ? String(item.monthlyKm) : "0",
+                estimatedKm: item.estimatedKm !== undefined ? String(item.estimatedKm) : "0",
+                unitPrice: String(unit),
+                excessKmPrice:
+                  item.excessKmPrice !== undefined && item.excessKmPrice !== null ? String(item.excessKmPrice) : "",
+                monthlyGlobalPrice: String(globalVal),
+                manualGlobalPrice: isManual,
+              }
+            })
+          )
+          setSelectedProducts([])
+        } else {
+          setIsVehicleRental(false)
+          setRentalItems([])
+          setSelectedProducts(
+            orderToEdit.items.map((item) => ({
+              id: item.contractItemId,
+              quantity: item.quantity,
+              unitPrice: item.unitPrice,
+              totalPrice: item.totalPrice,
+            }))
+          )
+        }
         
         setFormData({
           requestedBy: orderToEdit.requestedBy || "",
@@ -264,7 +352,52 @@ export default function NovoPedidoPage() {
     }
   })
 
-  const totalOrderValue = selectedProducts.reduce((sum, product) => sum + product.totalPrice, 0)
+  const isRentalFormValid =
+    rentalItems.length > 0 &&
+    rentalItems.every((r) => {
+      const hasName = r.name.trim().length > 0
+      const hasComp = r.competenceMonth.trim().length > 0
+      const vQty = Number(r.vehicleQuantity)
+      const mKm = Number(r.monthlyKm)
+      const eKm = Number(r.estimatedKm)
+      const unit = Number(r.unitPrice)
+      const globalVal = Number(r.monthlyGlobalPrice)
+      const excessOk = r.excessKmPrice.trim() === "" || (!Number.isNaN(Number(r.excessKmPrice)) && Number(r.excessKmPrice) >= 0)
+      return (
+        hasName &&
+        hasComp &&
+        !Number.isNaN(vQty) &&
+        vQty > 0 &&
+        r.monthlyKm.trim() !== "" &&
+        !Number.isNaN(mKm) &&
+        mKm >= 0 &&
+        r.estimatedKm.trim() !== "" &&
+        !Number.isNaN(eKm) &&
+        eKm >= 0 &&
+        r.unitPrice.trim() !== "" &&
+        !Number.isNaN(unit) &&
+        unit >= 0 &&
+        !Number.isNaN(globalVal) &&
+        globalVal > 0 &&
+        excessOk
+      )
+    })
+
+  const rentalTotals = useMemo(() => {
+    return rentalItems.reduce(
+      (acc, r) => ({
+        vehicles: acc.vehicles + (Number(r.vehicleQuantity) || 0),
+        monthlyKm: acc.monthlyKm + (Number(r.monthlyKm) || 0),
+        estimatedKm: acc.estimatedKm + (Number(r.estimatedKm) || 0),
+        globalPrice: acc.globalPrice + (Number(r.monthlyGlobalPrice) || 0),
+      }),
+      { vehicles: 0, monthlyKm: 0, estimatedKm: 0, globalPrice: 0 }
+    )
+  }, [rentalItems])
+
+  const totalOrderValue = isVehicleRental
+    ? rentalTotals.globalPrice
+    : selectedProducts.reduce((sum, product) => sum + product.totalPrice, 0)
 
   const originalOrderValue = orderToEdit ? orderToEdit.totalValue : 0
   const contractAvailableLimit = selectedContract
@@ -319,25 +452,126 @@ export default function NovoPedidoPage() {
   useEffect(() => {
     if (selectedContractId) {
       const contract = contracts.find((c) => c.id === selectedContractId)
+      const contractCnpjDigits = (contract?.cnpj || "").replace(/\D/g, "")
 
       const matchedSupplier =
         (contract?.supplierId ? suppliers.find((s) => s.id === contract.supplierId) : undefined) ||
-        (contract?.company ? suppliers.find((s) => s.name?.toLowerCase().trim() === contract.company?.toLowerCase().trim()) : undefined)
+        (contract?.company ? suppliers.find((s) => s.name?.toLowerCase().trim() === contract.company?.toLowerCase().trim()) : undefined) ||
+        (contractCnpjDigits.length >= 8
+          ? suppliers.find((s) => (s.cnpj || "").replace(/\D/g, "") === contractCnpjDigits)
+          : undefined)
 
       if (matchedSupplier) {
         setSelectedSupplierId(matchedSupplier.id)
+        setContractHasSupplier(true)
+        setAvailableSuppliers([])
+      } else if (contract?.company) {
+        setSelectedSupplierId("__contract_company__")
         setContractHasSupplier(true)
         setAvailableSuppliers([])
       } else {
         setSelectedSupplierId("")
         setContractHasSupplier(false)
         const compatibleSuppliers = findCompatibleSuppliers(selectedContractId)
-        setAvailableSuppliers(compatibleSuppliers)
+        if (compatibleSuppliers.length > 0) {
+          setAvailableSuppliers(compatibleSuppliers)
+        } else {
+          setAvailableSuppliers(
+            suppliers
+              .filter((s) => s.active !== false)
+              .map((s) => ({
+                supplier: s,
+                matchedProducts: [],
+                matchPercentage: 100,
+              }))
+          )
+        }
       }
 
-      setSelectedProducts([])
+      if (!editOrderId) {
+        setSelectedProducts([])
+      }
     }
-  }, [selectedContractId, contracts, suppliers])
+  }, [selectedContractId, contracts, suppliers, editOrderId])
+
+  // Handlers de Locação de Veículos
+  const handleToggleVehicleRental = (checked: boolean) => {
+    setIsVehicleRental(checked)
+    if (checked && rentalItems.length === 0) {
+      setRentalItems([createEmptyRentalItem()])
+    }
+  }
+
+  const handleAddRentalItem = () => {
+    const lastComp = rentalItems[rentalItems.length - 1]?.competenceMonth || getDefaultCompetence()
+    setRentalItems((prev) => [...prev, createEmptyRentalItem(lastComp)])
+  }
+
+  const handleRemoveRentalItem = (id: string) => {
+    setRentalItems((prev) => (prev.length > 1 ? prev.filter((item) => item.id !== id) : prev))
+  }
+
+  const handleRentalItemChange = (id: string, field: keyof RentalFormItem, value: string) => {
+    setRentalItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item
+        const updated: RentalFormItem = { ...item, [field]: value }
+        if (field === "monthlyGlobalPrice") {
+          updated.manualGlobalPrice = true
+        } else if ((field === "vehicleQuantity" || field === "unitPrice") && !item.manualGlobalPrice) {
+          const qty = Number(updated.vehicleQuantity) || 0
+          const unit = Number(updated.unitPrice) || 0
+          if (updated.unitPrice.trim() !== "" && qty > 0) {
+            updated.monthlyGlobalPrice = String(Number((qty * unit).toFixed(2)))
+          }
+        }
+        return updated
+      })
+    )
+  }
+
+  const handleResetRentalGlobalPrice = (id: string) => {
+    setRentalItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item
+        const qty = Number(item.vehicleQuantity) || 0
+        const unit = Number(item.unitPrice) || 0
+        return {
+          ...item,
+          manualGlobalPrice: false,
+          monthlyGlobalPrice: qty > 0 && item.unitPrice.trim() !== "" ? String(Number((qty * unit).toFixed(2))) : "",
+        }
+      })
+    )
+  }
+
+  const handleApplyContractItemToRental = (rentalId: string, contractItemId: string) => {
+    if (!selectedContract) return
+    if (contractItemId === "__none__") {
+      setRentalItems((prev) =>
+        prev.map((item) => (item.id === rentalId ? { ...item, contractItemId: "" } : item))
+      )
+      return
+    }
+    const cItem = selectedContract.items.find((ci) => ci.id === contractItemId)
+    if (!cItem) return
+    setRentalItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== rentalId) return item
+        const qty = Number(item.vehicleQuantity) || 1
+        const nextUnit = String(cItem.unitPrice ?? 0)
+        return {
+          ...item,
+          contractItemId: cItem.id,
+          name: cItem.name,
+          unitPrice: nextUnit,
+          monthlyGlobalPrice: item.manualGlobalPrice
+            ? item.monthlyGlobalPrice
+            : String(Number((qty * (cItem.unitPrice ?? 0)).toFixed(2))),
+        }
+      })
+    )
+  }
 
   // Handlers
   const handleBack = () => {
@@ -357,8 +591,12 @@ export default function NovoPedidoPage() {
       setCurrentStep("supplier")
     } else if (currentStep === "supplier" && selectedSupplierId) {
       setCurrentStep("products")
-    } else if (currentStep === "products" && selectedProducts.length > 0) {
-      setCurrentStep("review")
+    } else if (currentStep === "products") {
+      if (!isVehicleRental && selectedProducts.length > 0) {
+        setCurrentStep("review")
+      } else if (isVehicleRental && isRentalFormValid) {
+        setCurrentStep("review")
+      }
     }
   }
 
@@ -426,6 +664,37 @@ export default function NovoPedidoPage() {
         setOrderNumber(finalOrderNumber)
       }
 
+      const builtItems: OrderItem[] = isVehicleRental
+        ? rentalItems.map((r) => {
+            const vQty = Number(r.vehicleQuantity) || 1
+            const unit = Number(r.unitPrice) || 0
+            const globalPrice = Number(r.monthlyGlobalPrice) || 0
+            const hasExcess = r.excessKmPrice.trim() !== ""
+            return {
+              id: r.id,
+              contractItemId: r.contractItemId || "",
+              name: r.name.trim(),
+              quantity: vQty,
+              unitPrice: unit,
+              totalPrice: globalPrice,
+              isVehicleRental: true,
+              competenceMonth: r.competenceMonth.trim(),
+              vehicleQuantity: vQty,
+              monthlyKm: Number(r.monthlyKm) || 0,
+              estimatedKm: Number(r.estimatedKm) || 0,
+              ...(hasExcess ? { excessKmPrice: Number(r.excessKmPrice) } : {}),
+              monthlyGlobalPrice: globalPrice,
+            }
+          })
+        : selectedProductsWithDetails.map((product) => ({
+            id: product.id,
+            contractItemId: product.id,
+            name: product.name,
+            quantity: product.quantity,
+            unitPrice: product.unitPrice,
+            totalPrice: product.totalPrice,
+          }))
+
       const orderData = {
         number: finalOrderNumber,
         contractId: selectedContractId,
@@ -434,16 +703,10 @@ export default function NovoPedidoPage() {
         requestedBy: formData.requestedBy,
         requestedByDepartment: formData.department,
         requestedFor: formData.deliveryAddress,
-        items: selectedProductsWithDetails.map((product) => ({
-          id: product.id,
-          contractItemId: product.id,
-          name: product.name,
-          quantity: product.quantity,
-          unitPrice: product.unitPrice,
-          totalPrice: product.totalPrice,
-        })),
+        items: builtItems,
         totalValue: totalOrderValue,
         status: status,
+        orderType: (isVehicleRental ? "vehicle_rental" : "standard") as "standard" | "vehicle_rental",
         deliveryDate: formData.deliveryDate.toISOString(),
         priority: formData.priority,
         notes: formData.notes,
@@ -514,14 +777,31 @@ export default function NovoPedidoPage() {
                     requestedBy: formData.requestedBy,
                     requestedByDepartment: formData.department,
                     requestedFor: formData.deliveryAddress,
-                    items: selectedProductsWithDetails.map((p) => ({
-                      id: p.id,
-                      contractItemId: p.id,
-                      name: p.name,
-                      quantity: p.quantity,
-                      unitPrice: p.unitPrice,
-                      totalPrice: p.totalPrice,
-                    })),
+                    orderType: (isVehicleRental ? "vehicle_rental" : "standard") as "standard" | "vehicle_rental",
+                    items: isVehicleRental
+                      ? rentalItems.map((r) => ({
+                          id: r.id,
+                          contractItemId: r.contractItemId || "",
+                          name: r.name.trim(),
+                          quantity: Number(r.vehicleQuantity) || 1,
+                          unitPrice: Number(r.unitPrice) || 0,
+                          totalPrice: Number(r.monthlyGlobalPrice) || 0,
+                          isVehicleRental: true,
+                          competenceMonth: r.competenceMonth.trim(),
+                          vehicleQuantity: Number(r.vehicleQuantity) || 1,
+                          monthlyKm: Number(r.monthlyKm) || 0,
+                          estimatedKm: Number(r.estimatedKm) || 0,
+                          ...(r.excessKmPrice.trim() !== "" ? { excessKmPrice: Number(r.excessKmPrice) } : {}),
+                          monthlyGlobalPrice: Number(r.monthlyGlobalPrice) || 0,
+                        }))
+                      : selectedProductsWithDetails.map((p) => ({
+                          id: p.id,
+                          contractItemId: p.id,
+                          name: p.name,
+                          quantity: p.quantity,
+                          unitPrice: p.unitPrice,
+                          totalPrice: p.totalPrice,
+                        })),
                     totalValue: totalOrderValue,
                     status: "pendente" as const,
                   }
@@ -543,11 +823,13 @@ export default function NovoPedidoPage() {
           </div>
         </div>
 
-        {selectedProductsWithDetails.some((p) => {
-          const cItem = selectedContract?.items.find((ci) => ci.id === p.id)
-          const availableBefore = cItem ? cItem.quantity - (cItem.usedQuantity - p.quantity) : 0
-          return p.quantity > availableBefore
-        }) && (
+        {(isVehicleRental
+          ? isOverLimit
+          : selectedProductsWithDetails.some((p) => {
+              const cItem = selectedContract?.items.find((ci) => ci.id === p.id)
+              const availableBefore = cItem ? cItem.quantity - (cItem.usedQuantity - p.quantity) : 0
+              return p.quantity > availableBefore
+            })) && (
           <Alert variant="destructive" className="bg-red-50 border-red-200 text-red-900">
             <AlertTriangle className="h-5 w-5 text-red-600" />
             <AlertTitle className="font-bold text-red-900">Extrapolação de Limite Contratual Detectada</AlertTitle>
@@ -643,43 +925,99 @@ export default function NovoPedidoPage() {
             </div>
 
             <div className="mt-6">
-              <h2 className="mb-2 text-lg font-semibold">Produtos</h2>
+              <div className="flex items-center gap-2 mb-2">
+                <h2 className="text-lg font-semibold">
+                  {isVehicleRental ? "Detalhamento da Locação de Veículos" : "Produtos"}
+                </h2>
+                {isVehicleRental && (
+                  <Badge variant="secondary" className="text-xs">
+                    Locação de Veículos
+                  </Badge>
+                )}
+              </div>
               <div className="overflow-x-auto rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Código</TableHead>
-                      <TableHead>Produto</TableHead>
-                      <TableHead>Quantidade</TableHead>
-                      <TableHead>Unidade</TableHead>
-                      <TableHead>Valor Unitário</TableHead>
-                      <TableHead>Valor Total</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {selectedProductsWithDetails.map((product) => (
-                      <TableRow key={product.id}>
-                        <TableCell>{product.code}</TableCell>
-                        <TableCell>
-                          <div>
-                            <p className="font-medium">{product.name}</p>
-                            <p className="text-xs text-gray-500">{product.description}</p>
-                          </div>
-                        </TableCell>
-                        <TableCell>{product.quantity}</TableCell>
-                        <TableCell>{product.unit}</TableCell>
-                        <TableCell>{formatCurrency(product.unitPrice)}</TableCell>
-                        <TableCell>{formatCurrency(product.totalPrice)}</TableCell>
+                {isVehicleRental ? (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Veículo / Descrição</TableHead>
+                        <TableHead>Competência</TableHead>
+                        <TableHead className="text-right">Qtd. Veículos</TableHead>
+                        <TableHead className="text-right">Km Mensal</TableHead>
+                        <TableHead className="text-right">Km Estimada</TableHead>
+                        <TableHead className="text-right">Preço Unit.</TableHead>
+                        <TableHead className="text-right">Valor Km Exced.</TableHead>
+                        <TableHead className="text-right">Preço Mensal Global</TableHead>
                       </TableRow>
-                    ))}
-                    <TableRow>
-                      <TableCell colSpan={5} className="text-right font-bold">
-                        Valor Total do Pedido:
-                      </TableCell>
-                      <TableCell className="font-bold">{formatCurrency(totalOrderValue)}</TableCell>
-                    </TableRow>
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {rentalItems.map((item) => (
+                        <TableRow key={item.id}>
+                          <TableCell className="font-medium">{item.name}</TableCell>
+                          <TableCell>{item.competenceMonth}</TableCell>
+                          <TableCell className="text-right">{Number(item.vehicleQuantity) || 0}</TableCell>
+                          <TableCell className="text-right">
+                            {(Number(item.monthlyKm) || 0).toLocaleString("pt-BR")} km
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {(Number(item.estimatedKm) || 0).toLocaleString("pt-BR")} km
+                          </TableCell>
+                          <TableCell className="text-right">{formatCurrency(Number(item.unitPrice) || 0)}</TableCell>
+                          <TableCell className="text-right">
+                            {item.excessKmPrice.trim() !== ""
+                              ? formatCurrency(Number(item.excessKmPrice) || 0)
+                              : "-"}
+                          </TableCell>
+                          <TableCell className="text-right font-medium">
+                            {formatCurrency(Number(item.monthlyGlobalPrice) || 0)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-right font-bold">
+                          Valor Total do Pedido (Mensal Global):
+                        </TableCell>
+                        <TableCell className="text-right font-bold">{formatCurrency(totalOrderValue)}</TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Código</TableHead>
+                        <TableHead>Produto</TableHead>
+                        <TableHead>Quantidade</TableHead>
+                        <TableHead>Unidade</TableHead>
+                        <TableHead>Valor Unitário</TableHead>
+                        <TableHead>Valor Total</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {selectedProductsWithDetails.map((product) => (
+                        <TableRow key={product.id}>
+                          <TableCell>{product.code}</TableCell>
+                          <TableCell>
+                            <div>
+                              <p className="font-medium">{product.name}</p>
+                              <p className="text-xs text-gray-500">{product.description}</p>
+                            </div>
+                          </TableCell>
+                          <TableCell>{product.quantity}</TableCell>
+                          <TableCell>{product.unit}</TableCell>
+                          <TableCell>{formatCurrency(product.unitPrice)}</TableCell>
+                          <TableCell>{formatCurrency(product.totalPrice)}</TableCell>
+                        </TableRow>
+                      ))}
+                      <TableRow>
+                        <TableCell colSpan={5} className="text-right font-bold">
+                          Valor Total do Pedido:
+                        </TableCell>
+                        <TableCell className="font-bold">{formatCurrency(totalOrderValue)}</TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                )}
               </div>
             </div>
 
@@ -1001,6 +1339,30 @@ export default function NovoPedidoPage() {
                     )}
                   </div>
                 )}
+
+                {selectedContractId && (
+                  <div className="mt-4 flex items-start space-x-3 rounded-lg border border-blue-200 bg-blue-50/50 p-4 dark:border-blue-900 dark:bg-blue-950/30">
+                    <Checkbox
+                      id="vehicle-rental-mode-step1"
+                      checked={isVehicleRental}
+                      onCheckedChange={(checked) => handleToggleVehicleRental(Boolean(checked))}
+                      className="mt-0.5"
+                    />
+                    <div className="space-y-1 leading-none">
+                      <Label
+                        htmlFor="vehicle-rental-mode-step1"
+                        className="flex items-center gap-1.5 text-sm font-semibold cursor-pointer"
+                      >
+                        <Car className="h-4 w-4 text-primary" />
+                        Pedido de Locação de Veículos
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Marque se este pedido for de locação de veículos para preencher competência, quantidade de veículos,
+                        quilometragem mensal, quilometragem estimada, preço unitário, km excedente (opcional) e preço mensal global.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </CardContent>
               <CardFooter className="flex justify-between">
                 <div></div>
@@ -1271,12 +1633,28 @@ export default function NovoPedidoPage() {
             </Card>
           )}
 
-          {/* Etapa 3: Seleção de Produtos */}
+          {/* Etapa 3: Seleção de Produtos ou Locação de Veículos */}
           {currentStep === "products" && (
             <Card>
               <CardHeader>
-                <CardTitle>Produtos do Contrato</CardTitle>
-                <CardDescription>Selecione os produtos e quantidades para este pedido</CardDescription>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <CardTitle>
+                      {isVehicleRental ? "Locação de Veículos do Contrato" : "Produtos do Contrato"}
+                    </CardTitle>
+                    <CardDescription>
+                      {isVehicleRental
+                        ? "Informe os dados completos de frota, quilometragem e valor mensal global para este pedido"
+                        : "Selecione os produtos e quantidades para este pedido"}
+                    </CardDescription>
+                  </div>
+                  {isVehicleRental && (
+                    <Badge variant="secondary" className="w-fit flex items-center gap-1.5">
+                      <Car className="h-3.5 w-3.5" />
+                      Modo Locação de Veículos
+                    </Badge>
+                  )}
+                </div>
               </CardHeader>
               <CardContent>
                 <div className="mb-4 space-y-2">
@@ -1322,13 +1700,248 @@ export default function NovoPedidoPage() {
                       </AlertDescription>
                     </Alert>
                   )}
+
+                  {/* Seletor de Modalidade do Pedido: Padrão vs Locação de Veículos */}
+                  <div className="mt-3 flex items-start space-x-3 rounded-lg border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900 dark:bg-blue-950/30">
+                    <Checkbox
+                      id="vehicle-rental-mode-step3"
+                      checked={isVehicleRental}
+                      onCheckedChange={(checked) => handleToggleVehicleRental(Boolean(checked))}
+                      className="mt-0.5"
+                    />
+                    <div className="space-y-1 leading-none">
+                      <Label
+                        htmlFor="vehicle-rental-mode-step3"
+                        className="flex items-center gap-1.5 text-sm font-semibold cursor-pointer"
+                      >
+                        <Car className="h-4 w-4 text-primary" />
+                        Pedido de Locação de Veículos (Frota / Quilometragem / Valor Mensal Global)
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Ative para mudar para o formulário completo de locação (mês de competência, quantidade de veículos,
+                        quilometragem mensal, quilometragem estimada, preço unitário, valor por km excedente opcional e preço
+                        mensal global). O desconto no saldo global do contrato funciona normalmente.
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                {selectedContract && selectedContract.items.length === 0 ? (
+                {isVehicleRental ? (
+                  <div className="space-y-4">
+                    {rentalItems.map((item, idx) => {
+                      const autoCalc = (Number(item.vehicleQuantity) || 0) * (Number(item.unitPrice) || 0)
+                      const showResetAuto =
+                        item.manualGlobalPrice &&
+                        item.unitPrice.trim() !== "" &&
+                        Math.abs((Number(item.monthlyGlobalPrice) || 0) - autoCalc) > 0.01
+
+                      return (
+                        <div key={item.id} className="rounded-lg border p-4 space-y-4 bg-card">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                            <div className="flex items-center gap-2">
+                              <Badge variant="outline" className="font-mono">
+                                Item #{idx + 1}
+                              </Badge>
+                              <span className="text-sm font-semibold">Dados da Locação</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {selectedContract && selectedContract.items.length > 0 && (
+                                <Select
+                                  value={item.contractItemId || "__none__"}
+                                  onValueChange={(val) => handleApplyContractItemToRental(item.id, val)}
+                                >
+                                  <SelectTrigger className="h-8 text-xs w-[240px]">
+                                    <SelectValue placeholder="Puxar item do contrato (opcional)" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="__none__">Preenchimento manual livre</SelectItem>
+                                    {selectedContract.items.map((cItem) => (
+                                      <SelectItem key={cItem.id} value={cItem.id}>
+                                        {cItem.name} ({formatCurrency(cItem.unitPrice)})
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              )}
+                              {rentalItems.length > 1 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-destructive hover:text-destructive h-8"
+                                  onClick={() => handleRemoveRentalItem(item.id)}
+                                >
+                                  <Trash2 className="h-4 w-4 mr-1" />
+                                  Remover
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid gap-4 md:grid-cols-3">
+                            <div className="space-y-1.5 md:col-span-2">
+                              <Label htmlFor={`rental-name-${item.id}`}>Veículo / Descrição da Locação *</Label>
+                              <Input
+                                id={`rental-name-${item.id}`}
+                                value={item.name}
+                                onChange={(e) => handleRentalItemChange(item.id, "name", e.target.value)}
+                                placeholder="Ex: Locação de Veículo Passeio 1.0, Van 16 Lugares, Caminhonete 4x4..."
+                                required
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor={`rental-comp-${item.id}`}>Mês de Competência *</Label>
+                              <Input
+                                id={`rental-comp-${item.id}`}
+                                value={item.competenceMonth}
+                                onChange={(e) => handleRentalItemChange(item.id, "competenceMonth", e.target.value)}
+                                placeholder="Ex: 12/2026 ou Dezembro/2026"
+                                required
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor={`rental-qty-${item.id}`}>Quantidade de Veículos *</Label>
+                              <Input
+                                id={`rental-qty-${item.id}`}
+                                type="number"
+                                min="1"
+                                step="1"
+                                value={item.vehicleQuantity}
+                                onChange={(e) => handleRentalItemChange(item.id, "vehicleQuantity", e.target.value)}
+                                placeholder="Ex: 3"
+                                required
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor={`rental-mkm-${item.id}`}>Quilometragem Mensal (km) *</Label>
+                              <Input
+                                id={`rental-mkm-${item.id}`}
+                                type="number"
+                                min="0"
+                                step="0.1"
+                                value={item.monthlyKm}
+                                onChange={(e) => handleRentalItemChange(item.id, "monthlyKm", e.target.value)}
+                                placeholder="Ex: 3000"
+                                required
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor={`rental-ekm-${item.id}`}>Quilometragem Estimada (km) *</Label>
+                              <Input
+                                id={`rental-ekm-${item.id}`}
+                                type="number"
+                                min="0"
+                                step="0.1"
+                                value={item.estimatedKm}
+                                onChange={(e) => handleRentalItemChange(item.id, "estimatedKm", e.target.value)}
+                                placeholder="Ex: 3500"
+                                required
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor={`rental-unit-${item.id}`}>Preço Unitário (R$) *</Label>
+                              <Input
+                                id={`rental-unit-${item.id}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={item.unitPrice}
+                                onChange={(e) => handleRentalItemChange(item.id, "unitPrice", e.target.value)}
+                                placeholder="0.00"
+                                required
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label htmlFor={`rental-excess-${item.id}`}>
+                                Valor por Km Excedente (R$) <span className="text-xs text-muted-foreground font-normal">(opcional)</span>
+                              </Label>
+                              <Input
+                                id={`rental-excess-${item.id}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={item.excessKmPrice}
+                                onChange={(e) => handleRentalItemChange(item.id, "excessKmPrice", e.target.value)}
+                                placeholder="Opcional (ex: 1.85)"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <Label htmlFor={`rental-global-${item.id}`}>Preço Mensal Global (R$) *</Label>
+                                {showResetAuto && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetRentalGlobalPrice(item.id)}
+                                    className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                                    title="Recalcular como Quantidade de Veículos × Preço Unitário"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    Auto ({formatCurrency(autoCalc)})
+                                  </button>
+                                )}
+                              </div>
+                              <Input
+                                id={`rental-global-${item.id}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={item.monthlyGlobalPrice}
+                                onChange={(e) => handleRentalItemChange(item.id, "monthlyGlobalPrice", e.target.value)}
+                                placeholder="0.00"
+                                className="font-semibold"
+                                required
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <Button type="button" variant="outline" onClick={handleAddRentalItem}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Adicionar Outro Veículo / Lote
+                      </Button>
+                    </div>
+
+                    <div className="rounded-lg border bg-muted/40 p-4 grid gap-3 sm:grid-cols-4 text-sm">
+                      <div>
+                        <span className="text-xs text-muted-foreground block">Total de Veículos</span>
+                        <span className="font-semibold text-base">{rentalTotals.vehicles}</span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-muted-foreground block">Km Mensal Total</span>
+                        <span className="font-semibold text-base">
+                          {rentalTotals.monthlyKm.toLocaleString("pt-BR")} km
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-muted-foreground block">Km Estimada Total</span>
+                        <span className="font-semibold text-base">
+                          {rentalTotals.estimatedKm.toLocaleString("pt-BR")} km
+                        </span>
+                      </div>
+                      <div className="sm:text-right">
+                        <span className="text-xs text-muted-foreground block">Valor Total do Pedido (Mensal Global)</span>
+                        <span className="font-bold text-lg text-primary">{formatCurrency(totalOrderValue)}</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : selectedContract && selectedContract.items.length === 0 ? (
                   <div className="flex h-64 flex-col items-center justify-center text-center">
                     <ShoppingCart className="mb-2 h-12 w-12 text-gray-300" />
                     <h3 className="text-lg font-medium">Nenhum produto disponível</h3>
-                    <p className="text-sm text-gray-500">Este contrato não possui itens cadastrados.</p>
+                    <p className="text-sm text-gray-500 max-w-md">
+                      Este contrato não possui itens cadastrados no modelo padrão. Se for um contrato de locação de
+                      veículos, marque a opção <strong>Pedido de Locação de Veículos</strong> acima.
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -1494,7 +2107,11 @@ export default function NovoPedidoPage() {
                 )}
                 <Button
                   onClick={handleNext}
-                  disabled={selectedProducts.length === 0 || !selectedContract?.items.length}
+                  disabled={
+                    isVehicleRental
+                      ? !isRentalFormValid
+                      : selectedProducts.length === 0 || !selectedContract?.items.length
+                  }
                 >
                   Próximo
                   <ArrowRight className="ml-2 h-4 w-4" />
@@ -1524,9 +2141,23 @@ export default function NovoPedidoPage() {
                         <span className="text-gray-600">Fornecedor:</span>
                         <span className="font-medium">{selectedSupplier?.name}</span>
                       </div>
+                      {isVehicleRental && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-600">Tipo de Pedido:</span>
+                          <Badge variant="secondary" className="text-xs">
+                            Locação de Veículos
+                          </Badge>
+                        </div>
+                      )}
                       <div className="flex justify-between">
-                        <span className="text-gray-600">Quantidade de Itens:</span>
-                        <span className="font-medium">{selectedProducts.length}</span>
+                        <span className="text-gray-600">
+                          {isVehicleRental ? "Lotes / Veículos:" : "Quantidade de Itens:"}
+                        </span>
+                        <span className="font-medium">
+                          {isVehicleRental
+                            ? `${rentalItems.length} linha(s) • ${rentalTotals.vehicles} veículo(s)`
+                            : selectedProducts.length}
+                        </span>
                       </div>
                       <div className="flex justify-between pt-2 border-t">
                         <span className="text-gray-600 font-semibold">Valor Total:</span>
@@ -1613,49 +2244,102 @@ export default function NovoPedidoPage() {
                   </div>
 
                   <div>
-                    <h3 className="font-semibold mb-3">Produtos Selecionados</h3>
+                    <h3 className="font-semibold mb-3">
+                      {isVehicleRental ? "Itens de Locação de Veículos" : "Produtos Selecionados"}
+                    </h3>
                     <div className="overflow-x-auto rounded-md border">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Código</TableHead>
-                            <TableHead>Produto</TableHead>
-                            <TableHead className="text-right">Quantidade</TableHead>
-                            <TableHead className="text-right">Valor Unit.</TableHead>
-                            <TableHead className="text-right">Total</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {selectedProductsWithDetails.map((product) => (
-                            <TableRow key={product.id}>
-                              <TableCell className="font-mono text-sm">{product.code}</TableCell>
-                              <TableCell>
-                                <div>
-                                  <p className="font-medium">{product.name}</p>
-                                  {product.description && (
-                                    <p className="text-xs text-gray-500">{product.description}</p>
-                                  )}
-                                </div>
+                      {isVehicleRental ? (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Veículo / Descrição</TableHead>
+                              <TableHead>Competência</TableHead>
+                              <TableHead className="text-right">Qtd. Veículos</TableHead>
+                              <TableHead className="text-right">Km Mensal</TableHead>
+                              <TableHead className="text-right">Km Estimada</TableHead>
+                              <TableHead className="text-right">Preço Unit.</TableHead>
+                              <TableHead className="text-right">Valor Km Exced.</TableHead>
+                              <TableHead className="text-right">Preço Mensal Global</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {rentalItems.map((item) => (
+                              <TableRow key={item.id}>
+                                <TableCell className="font-medium">{item.name}</TableCell>
+                                <TableCell>{item.competenceMonth}</TableCell>
+                                <TableCell className="text-right">{Number(item.vehicleQuantity) || 0}</TableCell>
+                                <TableCell className="text-right">
+                                  {(Number(item.monthlyKm) || 0).toLocaleString("pt-BR")} km
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {(Number(item.estimatedKm) || 0).toLocaleString("pt-BR")} km
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {formatCurrency(Number(item.unitPrice) || 0)}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {item.excessKmPrice.trim() !== ""
+                                    ? formatCurrency(Number(item.excessKmPrice) || 0)
+                                    : "-"}
+                                </TableCell>
+                                <TableCell className="text-right font-medium">
+                                  {formatCurrency(Number(item.monthlyGlobalPrice) || 0)}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                            <TableRow className="bg-gray-50">
+                              <TableCell colSpan={7} className="text-right font-bold">
+                                Valor Total do Pedido (Mensal Global):
                               </TableCell>
-                              <TableCell className="text-right">
-                                {product.quantity} {product.unit}
-                              </TableCell>
-                              <TableCell className="text-right">{formatCurrency(product.unitPrice)}</TableCell>
-                              <TableCell className="text-right font-medium">
-                                {formatCurrency(product.totalPrice)}
+                              <TableCell className="text-right font-bold text-lg">
+                                {formatCurrency(totalOrderValue)}
                               </TableCell>
                             </TableRow>
-                          ))}
-                          <TableRow className="bg-gray-50">
-                            <TableCell colSpan={4} className="text-right font-bold">
-                              Valor Total do Pedido:
-                            </TableCell>
-                            <TableCell className="text-right font-bold text-lg">
-                              {formatCurrency(totalOrderValue)}
-                            </TableCell>
-                          </TableRow>
-                        </TableBody>
-                      </Table>
+                          </TableBody>
+                        </Table>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Código</TableHead>
+                              <TableHead>Produto</TableHead>
+                              <TableHead className="text-right">Quantidade</TableHead>
+                              <TableHead className="text-right">Valor Unit.</TableHead>
+                              <TableHead className="text-right">Total</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {selectedProductsWithDetails.map((product) => (
+                              <TableRow key={product.id}>
+                                <TableCell className="font-mono text-sm">{product.code}</TableCell>
+                                <TableCell>
+                                  <div>
+                                    <p className="font-medium">{product.name}</p>
+                                    {product.description && (
+                                      <p className="text-xs text-gray-500">{product.description}</p>
+                                    )}
+                                  </div>
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {product.quantity} {product.unit}
+                                </TableCell>
+                                <TableCell className="text-right">{formatCurrency(product.unitPrice)}</TableCell>
+                                <TableCell className="text-right font-medium">
+                                  {formatCurrency(product.totalPrice)}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                            <TableRow className="bg-gray-50">
+                              <TableCell colSpan={4} className="text-right font-bold">
+                                Valor Total do Pedido:
+                              </TableCell>
+                              <TableCell className="text-right font-bold text-lg">
+                                {formatCurrency(totalOrderValue)}
+                              </TableCell>
+                            </TableRow>
+                          </TableBody>
+                        </Table>
+                      )}
                     </div>
                   </div>
                 </div>

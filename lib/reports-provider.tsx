@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react"
 import { useContracts, type Contract } from "@/lib/contracts-provider"
-import { useOrders, type Order } from "@/lib/orders-provider"
+import { useOrders, isVehicleRentalOrder, type Order, type OrderItem } from "@/lib/orders-provider"
 import { useSuppliers } from "@/lib/suppliers-provider"
 import { useProducts } from "@/lib/products-provider"
 import { useCostBase } from "@/lib/cost-base-provider"
@@ -593,6 +593,53 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const formatOrderItemForPdf = (item: OrderItem, orderIsRental: boolean, includeUnitOnStandard = false): string => {
+    if (item.isVehicleRental || orderIsRental) {
+      const vQty = item.vehicleQuantity ?? item.quantity ?? 0
+      const mKm = (item.monthlyKm ?? 0).toLocaleString("pt-BR")
+      const eKm = (item.estimatedKm ?? 0).toLocaleString("pt-BR")
+      const unitFmt = (item.unitPrice ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })
+      const globalFmt = (item.monthlyGlobalPrice ?? item.totalPrice ?? 0).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+      })
+      const compPart = item.competenceMonth ? ` [Comp: ${item.competenceMonth}]` : ""
+      const excPart =
+        item.excessKmPrice !== undefined && item.excessKmPrice !== null
+          ? ` | Km Exced: R$ ${Number(item.excessKmPrice).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+          : ""
+      return `• [LOCAÇÃO] ${item.name}${compPart}\n  Veículos: ${vQty} | Km Mensal: ${mKm} km | Km Est.: ${eKm} km\n  Unit: R$ ${unitFmt}${excPart} | Mensal Global: R$ ${globalFmt}`
+    }
+    const qty = item.quantity || 0
+    const unitPrice = item.unitPrice || 0
+    const itemTotal = item.totalPrice || qty * unitPrice
+    if (includeUnitOnStandard) {
+      return `• ${qty}x ${item.name} (Unit: R$ ${unitPrice.toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+      })} | Total: R$ ${itemTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })})`
+    }
+    return `• ${item.name} (${qty} un) — R$ ${itemTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+  }
+
+  const formatOrderItemForCsv = (item: OrderItem, orderIsRental: boolean, includeUnitOnStandard = false): string => {
+    if (item.isVehicleRental || orderIsRental) {
+      const vQty = item.vehicleQuantity ?? item.quantity ?? 0
+      const mKm = item.monthlyKm ?? 0
+      const eKm = item.estimatedKm ?? 0
+      const unit = (item.unitPrice || 0).toFixed(2)
+      const globalVal = (item.monthlyGlobalPrice ?? item.totalPrice ?? 0).toFixed(2)
+      const excPart =
+        item.excessKmPrice !== undefined && item.excessKmPrice !== null
+          ? ` | Km Exced: R$ ${Number(item.excessKmPrice).toFixed(2)}`
+          : ""
+      return `[LOCAÇÃO] ${item.name} (Comp: ${item.competenceMonth || "-"} | Veículos: ${vQty} | Km Mensal: ${mKm} km | Km Estimada: ${eKm} km | Unit: R$ ${unit}${excPart} | Mensal Global: R$ ${globalVal})`
+    }
+    const itemTotal = (item.totalPrice || item.quantity * item.unitPrice).toFixed(2)
+    if (includeUnitOnStandard) {
+      return `${item.quantity}x ${item.name} (Unit: R$ ${(item.unitPrice || 0).toFixed(2)} | Total: R$ ${itemTotal})`
+    }
+    return `${item.quantity}x ${item.name} (R$ ${itemTotal})`
+  }
+
   const generateOrdersReport = (format: ReportFormat, filters?: ReportFilter) => {
     let filteredOrders = [...orders]
 
@@ -825,16 +872,12 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
         const sec = contract?.costBase || order.requestedByDepartment || "Geral / Não informada"
         const col2 = `${contractRef}\nSecretaria: ${sec}`
 
-        // Coluna 3: Itens do Pedido (Produtos / Quantidade / Valores)
+        // Coluna 3: Itens do Pedido (Produtos ou Locação de Veículos)
+        const orderIsRental = isVehicleRentalOrder(order)
         let col3 = "Nenhum item discriminado"
         if (order.items && order.items.length > 0) {
           col3 = order.items
-            .map((item) => {
-              const qty = item.quantity || 0
-              const unitPrice = item.unitPrice || 0
-              const itemTotal = item.totalPrice || qty * unitPrice
-              return `• ${item.name} (${qty} un) — R$ ${itemTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-            })
+            .map((item) => formatOrderItemForPdf(item, orderIsRental, false))
             .join("\n")
         }
 
@@ -967,6 +1010,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
     } else if (format === "csv" || format === "excel") {
       const csvHeader = [
         "Número do Pedido",
+        "Tipo de Pedido",
         "Data do Pedido",
         "Previsão de Entrega",
         "Fornecedor Contratado",
@@ -976,7 +1020,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
         "Solicitante",
         "Destino / Setor",
         "Itens do Pedido",
-        "Quantidade de Itens",
+        "Quantidade de Itens / Veículos",
         "Valor Total (R$)",
         "Status",
       ]
@@ -992,14 +1036,18 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
         const sec = contract?.costBase || order.requestedByDepartment || "-"
         const orderDate = order.date ? new Date(order.date).toLocaleDateString("pt-BR") : "-"
         const deliveryDate = order.deliveryDate ? new Date(order.deliveryDate).toLocaleDateString("pt-BR") : "-"
+        const orderIsRental = isVehicleRentalOrder(order)
 
         const itemsSummary = order.items && order.items.length > 0
-          ? order.items.map((i) => `${i.quantity}x ${i.name} (R$ ${(i.totalPrice || i.quantity * i.unitPrice).toFixed(2)})`).join(" | ")
+          ? order.items.map((i) => formatOrderItemForCsv(i, orderIsRental, false)).join(" | ")
           : "Nenhum item"
-        const itemsCount = order.items ? order.items.reduce((s, i) => s + (i.quantity || 0), 0) : 0
+        const itemsCount = order.items
+          ? order.items.reduce((s, i) => s + (i.vehicleQuantity ?? i.quantity ?? 0), 0)
+          : 0
 
         return [
           order.number,
+          orderIsRental ? "Locação de Veículos" : "Padrão",
           orderDate,
           deliveryDate,
           supplierName,
@@ -1372,17 +1420,11 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
           const sec = linkedContract?.costBase || order.requestedByDepartment || "Não informada"
           const col1 = `${contractRef}\nSec: ${sec}`
 
+          const orderIsRental = isVehicleRentalOrder(order)
           const col2 =
             order.items && order.items.length > 0
               ? order.items
-                  .map((item) => {
-                    const qty = item.quantity || 0
-                    const unit = item.unitPrice || 0
-                    const total = item.totalPrice || qty * unit
-                    return `• ${qty}x ${item.name} (Unit: R$ ${unit.toLocaleString("pt-BR", {
-                      minimumFractionDigits: 2,
-                    })} | Total: R$ ${total.toLocaleString("pt-BR", { minimumFractionDigits: 2 })})`
-                  })
+                  .map((item) => formatOrderItemForPdf(item, orderIsRental, true))
                   .join("\n")
               : "Nenhum item discriminado"
 
@@ -1475,12 +1517,13 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
           "Fornecedor",
           "CNPJ",
           "Número do Pedido",
+          "Tipo de Pedido",
           "Data do Pedido",
           "Previsão de Entrega",
           "Contrato Vinculado",
           "Secretaria / Base de Custo",
           "Itens do Pedido",
-          "Qtd Total de Itens",
+          "Qtd Total de Itens / Veículos",
           "Solicitante",
           "Destino",
           "Observações",
@@ -1492,23 +1535,22 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
 
         const csvRows = supplierOrders.map((order) => {
           const linkedContract = supplierContracts.find((c) => c.id === order.contractId || c.number === order.contractNumber)
+          const orderIsRental = isVehicleRentalOrder(order)
           const itemsSummary =
             order.items && order.items.length > 0
               ? order.items
-                  .map(
-                    (i) =>
-                      `${i.quantity}x ${i.name} (Unit: R$ ${(i.unitPrice || 0).toFixed(2)} | Total: R$ ${(
-                        i.totalPrice || i.quantity * i.unitPrice
-                      ).toFixed(2)})`
-                  )
+                  .map((i) => formatOrderItemForCsv(i, orderIsRental, true))
                   .join(" | ")
               : "Nenhum item"
-          const itemsCount = order.items ? order.items.reduce((s, i) => s + (i.quantity || 0), 0) : 0
+          const itemsCount = order.items
+            ? order.items.reduce((s, i) => s + (i.vehicleQuantity ?? i.quantity ?? 0), 0)
+            : 0
 
           return [
             suppDetails.name,
             suppDetails.cnpj || "Não informado",
             order.number,
+            orderIsRental ? "Locação de Veículos" : "Padrão",
             order.date ? new Date(order.date).toLocaleDateString("pt-BR") : "-",
             order.deliveryDate ? new Date(order.deliveryDate).toLocaleDateString("pt-BR") : "-",
             order.contractNumber || linkedContract?.number || "-",
@@ -1946,12 +1988,20 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
   }
 
   const generateOrderExtrapolationReport = (order: Order, contract: Contract, format: ReportFormat = "pdf") => {
+    const orderIsRental = isVehicleRentalOrder(order)
+
     if (format === "pdf") {
       const doc = new jsPDF()
 
       doc.setFontSize(16)
       doc.setTextColor(180, 0, 0)
-      doc.text("RELATÓRIO DE EXTRAPOLAÇÃO DE LIMITES - PEDIDO", 14, 20)
+      doc.text(
+        orderIsRental
+          ? "RELATÓRIO DE EXTRAPOLAÇÃO DE SALDO - LOCAÇÃO DE VEÍCULOS"
+          : "RELATÓRIO DE EXTRAPOLAÇÃO DE LIMITES - PEDIDO",
+        14,
+        20
+      )
 
       doc.setFontSize(10)
       doc.setTextColor(60, 60, 60)
@@ -1965,39 +2015,73 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
       let totalExceededQty = 0
       let totalExceededValue = 0
 
-      order.items.forEach((item) => {
-        const cItem = contract.items.find((ci) => ci.id === item.contractItemId)
-        const totalContractQty = cItem ? cItem.quantity : 0
-        const currentUsedQty = cItem ? cItem.usedQuantity : 0
-        const availableBefore = Math.max(0, totalContractQty - (currentUsedQty - item.quantity))
-        const exceededQty = Math.max(0, item.quantity - availableBefore)
-        const exceededVal = exceededQty * item.unitPrice
+      if (orderIsRental) {
+        order.items.forEach((item) => {
+          const vQty = item.vehicleQuantity ?? item.quantity ?? 0
+          const mKm = (item.monthlyKm ?? 0).toLocaleString("pt-BR")
+          const eKm = (item.estimatedKm ?? 0).toLocaleString("pt-BR")
+          const excStr =
+            item.excessKmPrice !== undefined && item.excessKmPrice !== null
+              ? `R$ ${Number(item.excessKmPrice).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+              : "-"
+          tableData.push([
+            `${item.name}${item.competenceMonth ? `\nComp: ${item.competenceMonth}` : ""}`,
+            String(vQty),
+            `${mKm} km / ${eKm} km`,
+            `R$ ${(item.unitPrice || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+            excStr,
+            `R$ ${(item.monthlyGlobalPrice ?? item.totalPrice ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+          ])
+        })
 
-        totalExceededQty += exceededQty
-        totalExceededValue += exceededVal
+        const currentContractBalance = contract.value - contract.usedValue
+        totalExceededValue = currentContractBalance < 0 ? Math.abs(currentContractBalance) : 0
 
-        tableData.push([
-          item.name,
-          totalContractQty,
-          availableBefore,
-          item.quantity,
-          exceededQty > 0 ? `+${exceededQty}` : "0",
-          `R$ ${item.unitPrice.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
-          `R$ ${exceededVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-        ])
-      })
+        autoTable(doc, {
+          head: [["Veículo / Competência", "Qtd. Veíc.", "Km Mensal / Est.", "Preço Unit.", "Km Exced.", "Mensal Global"]],
+          body: tableData,
+          startY: 54,
+          styles: { fontSize: 8 },
+          headStyles: { fillColor: [180, 0, 0] },
+          columnStyles: {
+            5: { fontStyle: "bold", textColor: [180, 0, 0] },
+          },
+        })
+      } else {
+        order.items.forEach((item) => {
+          const cItem = contract.items.find((ci) => ci.id === item.contractItemId)
+          const totalContractQty = cItem ? cItem.quantity : 0
+          const currentUsedQty = cItem ? cItem.usedQuantity : 0
+          const availableBefore = Math.max(0, totalContractQty - (currentUsedQty - item.quantity))
+          const exceededQty = Math.max(0, item.quantity - availableBefore)
+          const exceededVal = exceededQty * item.unitPrice
 
-      autoTable(doc, {
-        head: [["Item / Produto", "Qtd Contrato", "Qtd Disp. Antes", "Qtd Pedida", "Qtd Excedida", "Preço Unit.", "Valor Excedido"]],
-        body: tableData,
-        startY: 54,
-        styles: { fontSize: 8 },
-        headStyles: { fillColor: [180, 0, 0] },
-        columnStyles: {
-          4: { fontStyle: "bold", textColor: [180, 0, 0] },
-          6: { fontStyle: "bold", textColor: [180, 0, 0] }
-        }
-      })
+          totalExceededQty += exceededQty
+          totalExceededValue += exceededVal
+
+          tableData.push([
+            item.name,
+            totalContractQty,
+            availableBefore,
+            item.quantity,
+            exceededQty > 0 ? `+${exceededQty}` : "0",
+            `R$ ${item.unitPrice.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+            `R$ ${exceededVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+          ])
+        })
+
+        autoTable(doc, {
+          head: [["Item / Produto", "Qtd Contrato", "Qtd Disp. Antes", "Qtd Pedida", "Qtd Excedida", "Preço Unit.", "Valor Excedido"]],
+          body: tableData,
+          startY: 54,
+          styles: { fontSize: 8 },
+          headStyles: { fillColor: [180, 0, 0] },
+          columnStyles: {
+            4: { fontStyle: "bold", textColor: [180, 0, 0] },
+            6: { fontStyle: "bold", textColor: [180, 0, 0] }
+          }
+        })
+      }
 
       const finalY = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 10 : 120
 
@@ -2005,8 +2089,13 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
       doc.setTextColor(0, 0, 0)
       doc.text("Resumo Financeiro da Extrapolação no Pedido:", 14, finalY)
       doc.setFontSize(10)
-      doc.text(`- Total de Itens em Excesso: ${totalExceededQty} unidade(s)`, 14, finalY + 6)
-      doc.text(`- Valor Total Extrapolado neste Pedido: R$ ${totalExceededValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, finalY + 12)
+      if (!orderIsRental) {
+        doc.text(`- Total de Itens em Excesso: ${totalExceededQty} unidade(s)`, 14, finalY + 6)
+        doc.text(`- Valor Total Extrapolado neste Pedido: R$ ${totalExceededValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, finalY + 12)
+      } else {
+        doc.text(`- Valor Global do Contrato: R$ ${contract.value.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, finalY + 6)
+        doc.text(`- Valor Global Extrapolado: R$ ${totalExceededValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, finalY + 12)
+      }
       doc.text(`- Valor Total do Pedido: R$ ${order.totalValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, finalY + 18)
       
       const currentContractBalance = contract.value - contract.usedValue
@@ -2018,26 +2107,42 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
 
       doc.save(`relatorio-extrapolacao-pedido-${order.number}.pdf`)
     } else {
-      const csvContent = [
-        ["Item / Produto", "Qtd Contrato", "Qtd Disp. Antes", "Qtd Pedida", "Qtd Excedida", "Preço Unitario", "Valor Excedido"].join(";"),
-        ...order.items.map((item) => {
-          const cItem = contract.items.find((ci) => ci.id === item.contractItemId)
-          const totalContractQty = cItem ? cItem.quantity : 0
-          const currentUsedQty = cItem ? cItem.usedQuantity : 0
-          const availableBefore = Math.max(0, totalContractQty - (currentUsedQty - item.quantity))
-          const exceededQty = Math.max(0, item.quantity - availableBefore)
-          const exceededVal = exceededQty * item.unitPrice
-          return [
-            item.name,
-            totalContractQty,
-            availableBefore,
-            item.quantity,
-            exceededQty,
-            item.unitPrice.toFixed(2),
-            exceededVal.toFixed(2)
-          ].join(";")
-        })
-      ].join("\n")
+      const csvContent = orderIsRental
+        ? [
+            ["Veículo / Descrição", "Mês de Competência", "Qtd. Veículos", "Km Mensal", "Km Estimada", "Preço Unitário", "Valor Km Excedente", "Preço Mensal Global"].join(";"),
+            ...order.items.map((item) =>
+              [
+                item.name,
+                item.competenceMonth || "-",
+                item.vehicleQuantity ?? item.quantity ?? 0,
+                item.monthlyKm ?? 0,
+                item.estimatedKm ?? 0,
+                (item.unitPrice || 0).toFixed(2),
+                item.excessKmPrice !== undefined && item.excessKmPrice !== null ? Number(item.excessKmPrice).toFixed(2) : "",
+                (item.monthlyGlobalPrice ?? item.totalPrice ?? 0).toFixed(2),
+              ].join(";")
+            ),
+          ].join("\n")
+        : [
+            ["Item / Produto", "Qtd Contrato", "Qtd Disp. Antes", "Qtd Pedida", "Qtd Excedida", "Preço Unitario", "Valor Excedido"].join(";"),
+            ...order.items.map((item) => {
+              const cItem = contract.items.find((ci) => ci.id === item.contractItemId)
+              const totalContractQty = cItem ? cItem.quantity : 0
+              const currentUsedQty = cItem ? cItem.usedQuantity : 0
+              const availableBefore = Math.max(0, totalContractQty - (currentUsedQty - item.quantity))
+              const exceededQty = Math.max(0, item.quantity - availableBefore)
+              const exceededVal = exceededQty * item.unitPrice
+              return [
+                item.name,
+                totalContractQty,
+                availableBefore,
+                item.quantity,
+                exceededQty,
+                item.unitPrice.toFixed(2),
+                exceededVal.toFixed(2)
+              ].join(";")
+            })
+          ].join("\n")
 
       const blob = new Blob(["\ufeff" + csvContent], { type: "text/csv;charset=utf-8;" })
       const url = URL.createObjectURL(blob)
@@ -2314,13 +2419,19 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
       const orderRows: any[] = []
       sortedOrders.forEach((o) => {
         if (o.status === "cancelado") return
-        const itemCount = o.items?.reduce((acc, i) => acc + (i.quantity || 0), 0) || 0
+        const orderIsRental = isVehicleRentalOrder(o)
+        const itemCount = o.items?.reduce((acc, i) => acc + (i.vehicleQuantity ?? i.quantity ?? 0), 0) || 0
+        const summaryCell = orderIsRental
+          ? `Locação: ${itemCount} veíc. (${o.items
+              ?.map((i) => `${i.name}${i.competenceMonth ? ` [${i.competenceMonth}]` : ""} - Km Est: ${(i.estimatedKm ?? 0).toLocaleString("pt-BR")}`)
+              .join(", ")})`
+          : `${itemCount} un (${o.items?.length || 0} itens)`
         orderRows.push([
           o.number,
           new Date(o.date).toLocaleDateString("pt-BR"),
           o.requestedBy || "Não informado",
           o.requestedFor || "Geral",
-          `${itemCount} un (${o.items?.length || 0} itens)`,
+          summaryCell,
           `R$ ${(o.totalValue || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
           o.status ? o.status.toUpperCase() : "CONCLUÍDO"
         ])

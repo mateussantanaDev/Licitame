@@ -6,13 +6,13 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useOrders, type Order, type OrderItem } from "@/lib/orders-provider"
+import { useOrders, isVehicleRentalOrder, type Order, type OrderItem } from "@/lib/orders-provider"
 import { useContracts } from "@/lib/contracts-provider"
 import { useReports } from "@/lib/reports-provider"
 import { useAuth } from "@/lib/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { formatCurrency } from "@/lib/utils"
-import { ArrowLeft, FileText, FileCheck, AlertTriangle, CheckCircle2, Printer, Edit, Trash2, Plus, Minus, Save, X, Search } from "lucide-react"
+import { ArrowLeft, Car, FileText, FileCheck, AlertTriangle, CheckCircle2, Printer, Edit, Trash2, Plus, Minus, Save, X, Search } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { Label } from "@/components/ui/label"
@@ -158,14 +158,76 @@ export default function PedidoDetalhesPage({ params }: { params: { id: string } 
     }
   }
 
-  const editedTotalValue = editedItems.reduce((acc, item) => acc + item.totalPrice, 0)
+  const isRentalOrder = isVehicleRentalOrder(order)
+
+  const handleAddEditedRentalItem = () => {
+    const lastComp = editedItems[editedItems.length - 1]?.competenceMonth || `${String(new Date().getMonth() + 1).padStart(2, "0")}/${new Date().getFullYear()}`
+    const newItem: OrderItem = {
+      id: `rental_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      contractItemId: "",
+      name: "",
+      quantity: 1,
+      unitPrice: 0,
+      totalPrice: 0,
+      isVehicleRental: true,
+      competenceMonth: lastComp,
+      vehicleQuantity: 1,
+      monthlyKm: 0,
+      estimatedKm: 0,
+      monthlyGlobalPrice: 0,
+    }
+    setEditedItems((prev) => [...prev, newItem])
+  }
+
+  const handleRemoveEditedRentalItem = (itemId: string) => {
+    setEditedItems((prev) => (prev.length > 1 ? prev.filter((i) => i.id !== itemId) : prev))
+  }
+
+  const handleUpdateEditedRentalItem = (itemId: string, field: string, rawValue: string) => {
+    setEditedItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item
+        const updated: OrderItem = { ...item, isVehicleRental: true }
+        if (field === "name") {
+          updated.name = rawValue
+        } else if (field === "competenceMonth") {
+          updated.competenceMonth = rawValue
+        } else if (field === "vehicleQuantity") {
+          const val = Math.max(0, Number(rawValue) || 0)
+          updated.vehicleQuantity = val
+          updated.quantity = val
+        } else if (field === "monthlyKm") {
+          updated.monthlyKm = Math.max(0, Number(rawValue) || 0)
+        } else if (field === "estimatedKm") {
+          updated.estimatedKm = Math.max(0, Number(rawValue) || 0)
+        } else if (field === "unitPrice") {
+          updated.unitPrice = Math.max(0, Number(rawValue) || 0)
+        } else if (field === "excessKmPrice") {
+          if (rawValue.trim() === "") {
+            delete updated.excessKmPrice
+          } else {
+            updated.excessKmPrice = Math.max(0, Number(rawValue) || 0)
+          }
+        } else if (field === "monthlyGlobalPrice") {
+          const val = Math.max(0, Number(rawValue) || 0)
+          updated.monthlyGlobalPrice = val
+          updated.totalPrice = val
+        }
+        return updated
+      })
+    )
+  }
+
+  const editedTotalValue = editedItems.reduce((acc, item) => acc + (item.monthlyGlobalPrice ?? item.totalPrice ?? 0), 0)
   const contractAvailableLimit = contract && order ? contract.value - contract.usedValue + order.totalValue : 0
   const isOverLimit = editedTotalValue > contractAvailableLimit
 
-  const hasItemExtrapolation = editedItems.some((item) => {
-    const maxAvailable = getItemMaxQuantity(item.contractItemId)
-    return item.quantity > maxAvailable
-  })
+  const hasItemExtrapolation = isRentalOrder
+    ? false
+    : editedItems.some((item) => {
+        const maxAvailable = getItemMaxQuantity(item.contractItemId)
+        return item.quantity > maxAvailable
+      })
   const hasExtrapolation = isOverLimit || hasItemExtrapolation
 
   const handleSaveAttempt = (finalize: boolean) => {
@@ -384,10 +446,18 @@ export default function PedidoDetalhesPage({ params }: { params: { id: string } 
       <div className="grid gap-6 md:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <FileText className="h-5 w-5" />
-              Informações do Pedido
-            </CardTitle>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <CardTitle className="flex items-center gap-2">
+                <FileText className="h-5 w-5" />
+                Informações do Pedido
+              </CardTitle>
+              {isRentalOrder && (
+                <Badge variant="secondary" className="flex items-center gap-1.5">
+                  <Car className="h-3.5 w-3.5" />
+                  Locação de Veículos
+                </Badge>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
@@ -639,15 +709,21 @@ export default function PedidoDetalhesPage({ params }: { params: { id: string } 
         <CardHeader className="flex flex-col space-y-2 pb-2">
           <div className="flex flex-row items-center justify-between">
             <div>
-              <CardTitle>Itens do Pedido</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                {isRentalOrder ? "Itens de Locação de Veículos" : "Itens do Pedido"}
+              </CardTitle>
               <CardDescription>
-                {isEditing 
-                  ? "Selecione as quantidades para os itens do contrato neste pedido"
-                  : "Lista de todos os itens incluídos neste pedido"}
+                {isEditing
+                  ? isRentalOrder
+                    ? "Edite os dados de frota, quilometragem e valor mensal global deste pedido"
+                    : "Selecione as quantidades para os itens do contrato neste pedido"
+                  : isRentalOrder
+                    ? "Detalhamento completo de veículos, quilometragem e valores mensais deste pedido"
+                    : "Lista de todos os itens incluídos neste pedido"}
               </CardDescription>
             </div>
           </div>
-          {isEditing && (
+          {isEditing && !isRentalOrder && (
             <div className="relative mt-2">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
               <Input
@@ -660,149 +736,315 @@ export default function PedidoDetalhesPage({ params }: { params: { id: string } 
           )}
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Item</TableHead>
-                  {isEditing && <TableHead>Qtd. Disponível</TableHead>}
-                  <TableHead className={isEditing ? "" : "text-right"}>Quantidade</TableHead>
-                  <TableHead className="text-right">Valor Unitário</TableHead>
-                  <TableHead className="text-right">Valor Total</TableHead>
-                  {isEditing && <TableHead className="w-[100px] text-center">Ações</TableHead>}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isEditing ? (
-                  filteredContractItems.length === 0 ? (
+          {isRentalOrder ? (
+            isEditing ? (
+              <div className="space-y-4">
+                {editedItems.map((item, idx) => (
+                  <div key={item.id} className="rounded-lg border p-4 space-y-3">
+                    <div className="flex items-center justify-between border-b pb-2">
+                      <Badge variant="outline" className="font-mono">
+                        Locação #{idx + 1}
+                      </Badge>
+                      {editedItems.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive hover:text-destructive h-8"
+                          onClick={() => handleRemoveEditedRentalItem(item.id)}
+                        >
+                          <Trash2 className="h-4 w-4 mr-1" />
+                          Remover
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-3">
+                      <div className="space-y-1 md:col-span-2">
+                        <Label className="text-xs">Veículo / Descrição *</Label>
+                        <Input
+                          value={item.name}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "name", e.target.value)}
+                          placeholder="Descrição do veículo"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Mês de Competência *</Label>
+                        <Input
+                          value={item.competenceMonth || ""}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "competenceMonth", e.target.value)}
+                          placeholder="Ex: 12/2026"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Qtd. Veículos *</Label>
+                        <Input
+                          type="number"
+                          min="1"
+                          value={item.vehicleQuantity ?? item.quantity}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "vehicleQuantity", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Km Mensal *</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.1"
+                          value={item.monthlyKm ?? 0}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "monthlyKm", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Km Estimada *</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.1"
+                          value={item.estimatedKm ?? 0}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "estimatedKm", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Preço Unitário (R$) *</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={item.unitPrice}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "unitPrice", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Valor Km Excedente (R$) (opcional)</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={item.excessKmPrice ?? ""}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "excessKmPrice", e.target.value)}
+                          placeholder="Opcional"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Preço Mensal Global (R$) *</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={item.monthlyGlobalPrice ?? item.totalPrice}
+                          onChange={(e) => handleUpdateEditedRentalItem(item.id, "monthlyGlobalPrice", e.target.value)}
+                          className="font-semibold"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2">
+                  <Button type="button" variant="outline" size="sm" onClick={handleAddEditedRentalItem}>
+                    <Plus className="mr-2 h-4 w-4" />
+                    Adicionar Veículo / Lote
+                  </Button>
+                  <div className="text-right">
+                    <span className="text-sm text-muted-foreground mr-2">Total:</span>
+                    <span className="text-lg font-bold font-mono">{formatCurrency(editedTotalValue)}</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-md border overflow-x-auto">
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                        Nenhum item correspondente encontrado.
+                      <TableHead>Veículo / Descrição</TableHead>
+                      <TableHead>Competência</TableHead>
+                      <TableHead className="text-right">Qtd. Veículos</TableHead>
+                      <TableHead className="text-right">Km Mensal</TableHead>
+                      <TableHead className="text-right">Km Estimada</TableHead>
+                      <TableHead className="text-right">Preço Unitário</TableHead>
+                      <TableHead className="text-right">Valor Km Exced.</TableHead>
+                      <TableHead className="text-right">Preço Mensal Global</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {order.items.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="font-medium">{item.name}</TableCell>
+                        <TableCell>{item.competenceMonth || "-"}</TableCell>
+                        <TableCell className="text-right">{item.vehicleQuantity ?? item.quantity}</TableCell>
+                        <TableCell className="text-right">
+                          {item.monthlyKm !== undefined ? `${item.monthlyKm.toLocaleString("pt-BR")} km` : "-"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {item.estimatedKm !== undefined ? `${item.estimatedKm.toLocaleString("pt-BR")} km` : "-"}
+                        </TableCell>
+                        <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>
+                        <TableCell className="text-right">
+                          {item.excessKmPrice !== undefined && item.excessKmPrice !== null
+                            ? formatCurrency(item.excessKmPrice)
+                            : "-"}
+                        </TableCell>
+                        <TableCell className="text-right font-medium">
+                          {formatCurrency(item.monthlyGlobalPrice ?? item.totalPrice)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    <TableRow>
+                      <TableCell colSpan={7} className="text-right font-bold">
+                        Total (Mensal Global)
+                      </TableCell>
+                      <TableCell className="text-right font-bold font-mono">
+                        {formatCurrency(order.totalValue)}
                       </TableCell>
                     </TableRow>
-                  ) : (
-                    filteredContractItems.map((item) => {
-                      const eItem = editedItems.find((p) => p.contractItemId === item.id)
-                      const quantity = eItem?.quantity || 0
-                      const totalPrice = item.unitPrice * quantity
-                      const maxQty = getItemMaxQuantity(item.id)
-                      const isItemExtrapolated = quantity > maxQty
-                      const itemExcessQty = quantity - maxQty
+                  </TableBody>
+                </Table>
+              </div>
+            )
+          ) : (
+            <div className="rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Item</TableHead>
+                    {isEditing && <TableHead>Qtd. Disponível</TableHead>}
+                    <TableHead className={isEditing ? "" : "text-right"}>Quantidade</TableHead>
+                    <TableHead className="text-right">Valor Unitário</TableHead>
+                    <TableHead className="text-right">Valor Total</TableHead>
+                    {isEditing && <TableHead className="w-[100px] text-center">Ações</TableHead>}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {isEditing ? (
+                    filteredContractItems.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
+                          Nenhum item correspondente encontrado.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredContractItems.map((item) => {
+                        const eItem = editedItems.find((p) => p.contractItemId === item.id)
+                        const quantity = eItem?.quantity || 0
+                        const totalPrice = item.unitPrice * quantity
+                        const maxQty = getItemMaxQuantity(item.id)
+                        const isItemExtrapolated = quantity > maxQty
+                        const itemExcessQty = quantity - maxQty
 
-                      return (
-                        <TableRow key={item.id} className={quantity > 0 ? (isItemExtrapolated ? "bg-red-50/40 hover:bg-red-50/60" : "bg-blue-50/40 hover:bg-blue-50/60") : ""}>
-                          <TableCell className="font-medium">
-                            <div>
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <p>{item.name}</p>
-                                {quantity > 0 && !isItemExtrapolated && (
-                                  <Badge variant="secondary" className="bg-blue-100 text-blue-800 text-[10px] py-0 px-1.5 h-4 font-normal">
-                                    No Pedido
-                                  </Badge>
-                                )}
+                        return (
+                          <TableRow key={item.id} className={quantity > 0 ? (isItemExtrapolated ? "bg-red-50/40 hover:bg-red-50/60" : "bg-blue-50/40 hover:bg-blue-50/60") : ""}>
+                            <TableCell className="font-medium">
+                              <div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <p>{item.name}</p>
+                                  {quantity > 0 && !isItemExtrapolated && (
+                                    <Badge variant="secondary" className="bg-blue-100 text-blue-800 text-[10px] py-0 px-1.5 h-4 font-normal">
+                                      No Pedido
+                                    </Badge>
+                                  )}
+                                  {isItemExtrapolated && (
+                                    <Badge variant="destructive" className="bg-red-600 text-white text-[10px] py-0 px-1.5 h-4 font-normal">
+                                      Extrapolado (+{itemExcessQty})
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-xs text-gray-500">{item.description}</p>
                                 {isItemExtrapolated && (
-                                  <Badge variant="destructive" className="bg-red-600 text-white text-[10px] py-0 px-1.5 h-4 font-normal">
-                                    Extrapolado (+{itemExcessQty})
-                                  </Badge>
+                                  <p className="text-xs text-red-600 font-medium font-mono mt-0.5">
+                                    Excesso: {formatCurrency(itemExcessQty * item.unitPrice)}
+                                  </p>
                                 )}
                               </div>
-                              <p className="text-xs text-gray-500">{item.description}</p>
-                              {isItemExtrapolated && (
-                                <p className="text-xs text-red-600 font-medium font-mono mt-0.5">
-                                  Excesso: {formatCurrency(itemExcessQty * item.unitPrice)}
-                                </p>
+                            </TableCell>
+                            <TableCell>
+                              <Badge
+                                variant={
+                                  isItemExtrapolated
+                                    ? "destructive"
+                                    : maxQty > item.quantity * 0.5
+                                      ? "default"
+                                      : maxQty > 0
+                                        ? "secondary"
+                                        : "destructive"
+                                }
+                              >
+                                {maxQty} de {item.quantity}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex w-32 items-center">
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-8 w-8 rounded-r-none bg-transparent"
+                                  onClick={() => handleUpdateItemQuantity(item.id, quantity - 1)}
+                                  disabled={quantity === 0}
+                                  type="button"
+                                >
+                                  <Minus className="h-4 w-4" />
+                                </Button>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={quantity}
+                                  onChange={(e) => {
+                                    const value = Number.parseInt(e.target.value) || 0
+                                    handleUpdateItemQuantity(item.id, value)
+                                  }}
+                                  className="h-8 rounded-none border-x-0 text-center w-12 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-8 w-8 rounded-l-none bg-transparent"
+                                  onClick={() => handleUpdateItemQuantity(item.id, quantity + 1)}
+                                  type="button"
+                                >
+                                  <Plus className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>
+                            <TableCell className="text-right">{formatCurrency(totalPrice)}</TableCell>
+                            <TableCell className="text-center">
+                              {quantity > 0 && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-destructive hover:text-destructive/90"
+                                  onClick={() => handleUpdateItemQuantity(item.id, 0)}
+                                  type="button"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
                               )}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant={
-                                isItemExtrapolated
-                                  ? "destructive"
-                                  : maxQty > item.quantity * 0.5
-                                    ? "default"
-                                    : maxQty > 0
-                                      ? "secondary"
-                                      : "destructive"
-                              }
-                            >
-                              {maxQty} de {item.quantity}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex w-32 items-center">
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8 rounded-r-none bg-transparent"
-                                onClick={() => handleUpdateItemQuantity(item.id, quantity - 1)}
-                                disabled={quantity === 0}
-                                type="button"
-                              >
-                                <Minus className="h-4 w-4" />
-                              </Button>
-                              <Input
-                                type="number"
-                                min="0"
-                                value={quantity}
-                                onChange={(e) => {
-                                  const value = Number.parseInt(e.target.value) || 0
-                                  handleUpdateItemQuantity(item.id, value)
-                                }}
-                                className="h-8 rounded-none border-x-0 text-center w-12 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                              />
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8 rounded-l-none bg-transparent"
-                                onClick={() => handleUpdateItemQuantity(item.id, quantity + 1)}
-                                type="button"
-                              >
-                                <Plus className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>
-                          <TableCell className="text-right">{formatCurrency(totalPrice)}</TableCell>
-                          <TableCell className="text-center">
-                            {quantity > 0 && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="text-destructive hover:text-destructive/90"
-                                onClick={() => handleUpdateItemQuantity(item.id, 0)}
-                                type="button"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })
-                  )
-                ) : (
-                  order.items.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.name}</TableCell>
-                      <TableCell className="text-right">{item.quantity}</TableCell>
-                      <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>
-                      <TableCell className="text-right">{formatCurrency(item.totalPrice)}</TableCell>
-                    </TableRow>
-                  ))
-                )}
-                <TableRow>
-                  <TableCell colSpan={isEditing ? 4 : 3} className="text-right font-bold">
-                    Total
-                  </TableCell>
-                  <TableCell className="text-right font-bold font-mono">
-                    {formatCurrency(isEditing ? editedTotalValue : order.totalValue)}
-                  </TableCell>
-                  {isEditing && <TableCell></TableCell>}
-                </TableRow>
-              </TableBody>
-            </Table>
-          </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })
+                    )
+                  ) : (
+                    order.items.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="font-medium">{item.name}</TableCell>
+                        <TableCell className="text-right">{item.quantity}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(item.unitPrice)}</TableCell>
+                        <TableCell className="text-right">{formatCurrency(item.totalPrice)}</TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                  <TableRow>
+                    <TableCell colSpan={isEditing ? 4 : 3} className="text-right font-bold">
+                      Total
+                    </TableCell>
+                    <TableCell className="text-right font-bold font-mono">
+                      {formatCurrency(isEditing ? editedTotalValue : order.totalValue)}
+                    </TableCell>
+                    {isEditing && <TableCell></TableCell>}
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          )}
         </CardContent>
       </Card>
 

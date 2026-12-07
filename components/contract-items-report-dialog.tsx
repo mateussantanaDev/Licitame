@@ -93,9 +93,10 @@ export function ContractItemsReportDialog({
 
     sortedOrders.forEach((order) => {
       if (order.status === "cancelado") return
+      if (order.orderType === "vehicle_rental") return
 
       const matchingItem = order.items?.find(
-        (oi) => oi.contractItemId === item.id || oi.name === item.name
+        (oi) => !oi.isVehicleRental && (oi.contractItemId === item.id || oi.name === item.name)
       )
 
       if (matchingItem && matchingItem.quantity > 0) {
@@ -549,7 +550,10 @@ export function ContractItemsReportDialog({
                       </TableRow>
                     ) : (
                       activeOrders.map((order) => {
-                        const totalUnitsInOrder = order.items?.reduce((acc, i) => acc + (i.quantity || 0), 0) || 0
+                        const isRental =
+                          order.orderType === "vehicle_rental" || Boolean(order.items?.some((i) => i.isVehicleRental))
+                        const totalUnitsInOrder =
+                          order.items?.reduce((acc, i) => acc + (i.vehicleQuantity ?? i.quantity ?? 0), 0) || 0
                         return (
                           <TableRow key={order.id} className="h-9">
                             <TableCell className="font-mono text-muted-foreground">
@@ -565,7 +569,9 @@ export function ContractItemsReportDialog({
                               {order.requestedFor || "Geral"}
                             </TableCell>
                             <TableCell className="text-center font-mono">
-                              {totalUnitsInOrder} un ({order.items?.length || 0} prod.)
+                              {isRental
+                                ? `${totalUnitsInOrder} veíc. (Locação)`
+                                : `${totalUnitsInOrder} un (${order.items?.length || 0} prod.)`}
                             </TableCell>
                             <TableCell className="text-right font-mono font-bold text-foreground">
                               {formatCurrency(order.totalValue || 0)}

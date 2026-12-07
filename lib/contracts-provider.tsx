@@ -687,7 +687,10 @@ export function ContractsProvider({ children }: { children: ReactNode }) {
 
         const updatedItems = contract.items.map((item) => {
           const itemUsedQty = activeOrders.reduce((sum, o) => {
-            const orderItem = (o.items || []).find((i: any) => i.contractItemId === item.id || i.id === item.id)
+            if (o.orderType === "vehicle_rental") return sum
+            const orderItem = (o.items || []).find(
+              (i: any) => !i.isVehicleRental && (i.contractItemId === item.id || i.id === item.id)
+            )
             return sum + (orderItem ? Number(orderItem.quantity) || 0 : 0)
           }, 0)
 
@@ -708,7 +711,10 @@ export function ContractsProvider({ children }: { children: ReactNode }) {
             const periodUsedPercentage = period.value > 0 ? Math.round((periodOrdersTotal / period.value) * 100) : 0
             const periodItems = period.items.map((pItem) => {
               const pItemUsedQty = periodOrders.reduce((sum, o) => {
-                const orderItem = (o.items || []).find((i: any) => i.contractItemId === pItem.id || i.id === pItem.id)
+                if (o.orderType === "vehicle_rental") return sum
+                const orderItem = (o.items || []).find(
+                  (i: any) => !i.isVehicleRental && (i.contractItemId === pItem.id || i.id === pItem.id)
+                )
                 return sum + (orderItem ? Number(orderItem.quantity) || 0 : 0)
               }, 0)
               return { ...pItem, usedQuantity: pItemUsedQty }
