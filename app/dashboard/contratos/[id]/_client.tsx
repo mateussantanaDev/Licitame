@@ -382,23 +382,27 @@ export default function ContratoDetalhesPage({ params }: { params: { id: string 
       const closedPeriodId = `period_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
 
       if (resetBalance) {
-        await tagOrdersWithPeriod(contract.id, closedPeriodId)
+        await tagOrdersWithPeriod(contract.id, closedPeriodId, contract.activePeriodId)
       }
 
-      const success = await addAddendum(contract.id, {
-        number: `${contract.number}-ADIT-${(contract.addendums?.length || 0) + 1}`,
-        type: addendumType,
-        valueMode: (addendumType === "valor" || isItemAddendum) ? addendumValueMode : undefined,
-        originalValue: addendumType === "vencimento" ? contract.expirationDate : contract.value,
-        newValue: addendumType === "vencimento" 
-          ? (addendumNewValue.includes("T") ? new Date(addendumNewValue).toISOString() : new Date(`${addendumNewValue}T23:59:59`).toISOString()) 
-          : finalNewValue,
-        description: addendumDescription,
-        date: new Date().toISOString(),
-        resetBalance: resetBalance,
-        rebalancePercent: hasRebalance && rebalancePercent ? parseFloat(rebalancePercent) : undefined,
-        updatedItems,
-      })
+      const success = await addAddendum(
+        contract.id,
+        {
+          number: `${contract.number}-ADIT-${(contract.addendums?.length || 0) + 1}`,
+          type: addendumType,
+          valueMode: (addendumType === "valor" || isItemAddendum) ? addendumValueMode : undefined,
+          originalValue: addendumType === "vencimento" ? contract.expirationDate : contract.value,
+          newValue: addendumType === "vencimento" 
+            ? (addendumNewValue.includes("T") ? new Date(addendumNewValue).toISOString() : new Date(`${addendumNewValue}T23:59:59`).toISOString()) 
+            : finalNewValue,
+          description: addendumDescription,
+          date: new Date().toISOString(),
+          resetBalance: resetBalance,
+          rebalancePercent: hasRebalance && rebalancePercent ? parseFloat(rebalancePercent) : undefined,
+          updatedItems,
+        },
+        resetBalance ? closedPeriodId : undefined
+      )
 
       if (success) {
         toast({

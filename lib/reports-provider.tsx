@@ -664,6 +664,16 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
     if (filters?.supplier && filters.supplier !== "all") {
       const target = filters.supplier.toLowerCase().trim()
       const targetClean = target.replace(/\D/g, "")
+      const matchedSupplier = suppliers.find((s) => {
+        const sName = (s.name || "").toLowerCase().trim()
+        const sCnpj = (s.cnpj || "").replace(/\D/g, "")
+        return (
+          s.id.toLowerCase() === target ||
+          sName === target ||
+          (sName && (sName.includes(target) || target.includes(sName))) ||
+          (targetClean.length >= 8 && sCnpj.includes(targetClean))
+        )
+      })
 
       filteredOrders = filteredOrders.filter((order) => {
         const contract = contracts.find((c) => c.id === order.contractId || c.number === order.contractNumber)
@@ -673,11 +683,12 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
         const suppId = (contract.supplierId || "").toLowerCase().trim()
         const cnpj = (contract.cnpj || "").replace(/\D/g, "")
 
+        if (matchedSupplier && suppId && suppId === matchedSupplier.id.toLowerCase()) return true
+
         return (
           comp === target ||
           suppId === target ||
-          comp.includes(target) ||
-          target.includes(comp) ||
+          (Boolean(comp) && (comp.includes(target) || target.includes(comp))) ||
           (targetClean.length >= 8 && cnpj.includes(targetClean))
         )
       })

@@ -80,7 +80,7 @@ type OrdersContextType = {
   verifyDeliveryNote: (orderId: string, matches: boolean) => void
   approveOrder: (orderId: string) => void
   rejectOrder: (orderId: string, reason: string) => void
-  tagOrdersWithPeriod: (contractId: string, periodId: string) => Promise<void>
+  tagOrdersWithPeriod: (contractId: string, periodId: string, activePeriodId?: string) => Promise<void>
   exportData: () => void
   importData: (data: Order[]) => Promise<boolean>
   notifyNewOrder: (order: Order) => void
@@ -318,16 +318,22 @@ export function OrdersProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const tagOrdersWithPeriod = async (contractId: string, periodId: string) => {
+  const tagOrdersWithPeriod = async (contractId: string, periodId: string, activePeriodId?: string) => {
+    const firebaseUpdates: Promise<boolean>[] = []
     const updatedOrders = orders.map((order) => {
-      if (order.contractId === contractId && !order.periodId) {
+      const belongsToCurrentPeriod =
+        !order.periodId || (activePeriodId ? order.periodId === activePeriodId : false)
+      if (order.contractId === contractId && belongsToCurrentPeriod) {
         if (isFirebaseConfigured()) {
-          updateDocument(COLLECTIONS.ORDERS, order.id, { periodId })
+          firebaseUpdates.push(updateDocument(COLLECTIONS.ORDERS, order.id, { periodId }))
         }
         return { ...order, periodId }
       }
       return order
     })
+    if (firebaseUpdates.length > 0) {
+      await Promise.all(firebaseUpdates)
+    }
     setOrders(updatedOrders)
   }
 

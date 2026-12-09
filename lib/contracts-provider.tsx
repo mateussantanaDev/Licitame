@@ -120,7 +120,11 @@ type ContractsContextType = {
   updateContractItemUsage: (contractId: string, itemId: string, quantity: number) => void
   recalculateContractBalances: (ordersList: any[]) => void
   addBalanceAdjustment: (contractId: string, adjustment: Omit<BalanceAdjustment, "id" | "createdAt">) => Promise<boolean>
-  addAddendum: (contractId: string, addendum: Omit<ContractAddendum, "id" | "createdAt">) => Promise<boolean>
+  addAddendum: (
+    contractId: string,
+    addendum: Omit<ContractAddendum, "id" | "createdAt">,
+    customClosedPeriodId?: string
+  ) => Promise<boolean>
   editAddendum: (contractId: string, addendumId: string, updatedAddendum: Partial<ContractAddendum>) => Promise<boolean>
   deleteAddendum: (contractId: string, addendumId: string) => Promise<boolean>
   exportData: () => void
@@ -842,7 +846,8 @@ export function ContractsProvider({ children }: { children: ReactNode }) {
 
   const addAddendum = async (
     contractId: string,
-    addendum: Omit<ContractAddendum, "id" | "createdAt">
+    addendum: Omit<ContractAddendum, "id" | "createdAt">,
+    customClosedPeriodId?: string
   ): Promise<boolean> => {
     try {
       const contract = contracts.find((c) => c.id === contractId)
@@ -877,7 +882,8 @@ export function ContractsProvider({ children }: { children: ReactNode }) {
       let activePeriodId = contract.activePeriodId
 
       if (shouldResetBalance) {
-        const closedPeriodId = `period_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+        const closedPeriodId =
+          customClosedPeriodId || `period_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
         const periodCount = (contract.previousPeriods?.length || 0) + 1
         
         const closedPeriod: ContractPeriod = {
