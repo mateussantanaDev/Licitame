@@ -2338,6 +2338,11 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
     const sortedOrders = [...(contractOrders || [])].sort(
       (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
     )
+    const suppContractInfo = resolveSupplierDetails(contract.company, contract.cnpj, contract.supplierId)
+    const costCenter =
+      (contract.costBase && contract.costBase !== "Não informado"
+        ? contract.costBase
+        : contract.contractingParty) || "Não informado"
 
     if (format === "pdf") {
       const doc = new jsPDF()
@@ -2348,24 +2353,43 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
 
       doc.setFontSize(9)
       doc.setTextColor(60, 60, 60)
-      doc.text(`Data de Emissão: ${new Date().toLocaleDateString("pt-BR")} às ${new Date().toLocaleTimeString("pt-BR")}`, 14, 28)
-      const suppContractInfo = resolveSupplierDetails(contract.company, contract.cnpj, contract.supplierId)
-      doc.text(`Contrato Nº: ${contract.number} | Empresa: ${suppContractInfo.name} | CNPJ: ${suppContractInfo.cnpj || "Não informado"}`, 14, 34)
-      doc.text(`Valor Total Contratado: R$ ${contract.value.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, 40)
-      doc.text(`Valor Total Consumido: R$ ${contract.usedValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (${contract.usedPercentage}%)`, 14, 46)
+      let y = 28
+      doc.text(`Data de Emissão: ${new Date().toLocaleDateString("pt-BR")} às ${new Date().toLocaleTimeString("pt-BR")}`, 14, y)
+      y += 6
+
+      const contractLines = doc.splitTextToSize(
+        `Contrato Nº: ${contract.number} | Empresa: ${suppContractInfo.name} | CNPJ: ${suppContractInfo.cnpj || "Não informado"}`,
+        182
+      )
+      doc.text(contractLines, 14, y)
+      y += contractLines.length * 4.5 + 1.5
+
+      const costCenterLines = doc.splitTextToSize(
+        `Secretaria / Centro de Custo: ${costCenter}`,
+        182
+      )
+      doc.text(costCenterLines, 14, y)
+      y += costCenterLines.length * 4.5 + 1.5
+
+      doc.text(`Valor Total Contratado: R$ ${contract.value.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14, y)
+      y += 6
+      doc.text(`Valor Total Consumido: R$ ${contract.usedValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (${contract.usedPercentage}%)`, 14, y)
+      y += 6
 
       const saldo = contract.value - contract.usedValue
       if (saldo < 0) {
         doc.setTextColor(180, 0, 0)
-        doc.text(`Saldo Disponível: R$ ${saldo.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (SALDO NEGATIVO / EXTRAPOLADO)`, 14, 52)
+        doc.text(`Saldo Disponível: R$ ${saldo.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (SALDO NEGATIVO / EXTRAPOLADO)`, 14, y)
       } else {
         doc.setTextColor(0, 100, 0)
-        doc.text(`Saldo Disponível: R$ ${saldo.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Dentro do Limite)`, 14, 52)
+        doc.text(`Saldo Disponível: R$ ${saldo.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Dentro do Limite)`, 14, y)
       }
+      y += 10
 
       doc.setTextColor(0, 0, 0)
       doc.setFontSize(11)
-      doc.text("1. Demonstrativo de Itens (Quantidade e Valores)", 14, 62)
+      doc.text("1. Demonstrativo de Itens (Quantidade e Valores)", 14, y)
+      const itemsTableStartY = y + 4
 
       const itemTableData: any[] = []
       let totalQty = 0
@@ -2412,7 +2436,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
       autoTable(doc, {
         head: [["Item / Produto", "Qtd Total", "Qtd Usada", "Qtd Disp.", "Preço Unit.", "Valor Total", "Valor Usado", "Saldo (R$)"]],
         body: itemTableData,
-        startY: 66,
+        startY: itemsTableStartY,
         styles: { fontSize: 8 },
         headStyles: { fillColor: [30, 64, 175] },
         columnStyles: {
@@ -2472,7 +2496,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
       doc.save(`relatorio-itens-contrato-${contract.number}.pdf`)
     } else {
       const csvContent = [
-        ["Item", "Descricao", "Qtd Total Contrato", "Qtd Usada", "Qtd Disponivel", "Preco Unitario (R$)", "Valor Total Contratado (R$)", "Valor Total Usado (R$)", "Saldo Disponivel (R$)", "Percentual Usado (%)", "Status"].join(";"),
+        ["Contrato", "Empresa", "CNPJ", "Secretaria / Centro de Custo", "Item", "Descricao", "Qtd Total Contrato", "Qtd Usada", "Qtd Disponivel", "Preco Unitario (R$)", "Valor Total Contratado (R$)", "Valor Total Usado (R$)", "Saldo Disponivel (R$)", "Percentual Usado (%)", "Status"].map(escapeCsv).join(";"),
         ...items.map((item) => {
           const qty = item.quantity || 0
           const usedQty = item.usedQuantity || 0
@@ -2485,8 +2509,12 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
           const status = usedQty > qty ? "Excedido" : usedQty === qty ? "Esgotado" : "Disponível"
 
           return [
-            `"${(item.name || "").replace(/"/g, '""')}"`,
-            `"${(item.description || "").replace(/"/g, '""')}"`,
+            contract.number,
+            suppContractInfo.name,
+            suppContractInfo.cnpj || "Não informado",
+            costCenter,
+            item.name || "",
+            item.description || "",
             qty,
             usedQty,
             availQty,
@@ -2496,7 +2524,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
             saldoVal.toFixed(2),
             pct,
             status
-          ].join(";")
+          ].map(escapeCsv).join(";")
         })
       ].join("\n")
 

@@ -182,6 +182,15 @@ export function ContractItemsReportDialog({
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground mt-0.5">
                   Contrato Nº <span className="font-semibold text-foreground">{contract.number}</span> • {contract.company}
+                  {" • "}
+                  <span>
+                    Secretaria / Centro de Custo:{" "}
+                    <strong className="text-foreground">
+                      {(contract.costBase && contract.costBase !== "Não informado"
+                        ? contract.costBase
+                        : contract.contractingParty) || "Não informado"}
+                    </strong>
+                  </span>
                 </DialogDescription>
               </div>
             </div>
